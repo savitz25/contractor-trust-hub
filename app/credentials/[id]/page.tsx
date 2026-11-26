@@ -1,15 +1,45 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { credentialById, credentialLabel, credentialJurisdiction, credentialRegulator, credentialGrain, credentialsPublished } from "@/lib/credentials/certified";
+import { cache } from "react";
+import { credentialById, credentialLabel, credentialJurisdiction, credentialRegulator, credentialGrain, credentialsPublished, type Credential } from "@/lib/credentials/certified";
+import { notFoundPageMetadata } from "@/lib/seo/not-found-metadata";
+import { pageMetadata } from "@/lib/seo/page-meta";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Regulatory credential detail" };
+
+const loadCredential = cache((id: string) => credentialById(id));
+
+function credentialDetailMetadata(row: Credential): Metadata {
+  const label = credentialLabel(row);
+  const number = row.license_number;
+  const description = `${label} ${number} is a standalone ${credentialJurisdiction(row)} regulatory credential from ${credentialRegulator(row)}. It is not a verified contractor business profile. Business identity linkage is not established.`;
+  return {
+    ...pageMetadata({
+      title: `${label} ${number}`,
+      description,
+      path: `/credentials/${row.id}`,
+      noIndex: true,
+    }),
+    robots: {
+      index: false,
+      follow: true,
+      googleBot: { index: false, follow: true },
+    },
+  };
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const { id } = await params;
+  const row = await loadCredential(id);
+  if (!row) return notFoundPageMetadata;
+  return credentialDetailMetadata(row);
+}
 
 export default async function CredentialDetail({ params }: { params: Promise<{ id: string }> }) {
   if (!credentialsPublished()) notFound();
   const { id } = await params;
-  const row = await credentialById(id);
+  const row = await loadCredential(id);
   if (!row) notFound();
   const facts = [
     ["Holder as sourced", row.licensee_name_raw],

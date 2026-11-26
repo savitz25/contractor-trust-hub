@@ -23,6 +23,28 @@ export const SITEMAP_MAX_URLS_PER_CHILD = 50_000;
 const SITEMAP_NOINDEX_PATHS = new Set(["/account", "/watch", "/compare"]);
 
 /**
+ * Standalone credential routes stay public with noindex, follow.
+ * Exact boundary: `/credentials` and `/credentials/*` only, including query
+ * variants of those paths. Do not match neighboring routes.
+ *
+ * Separate investigation, not this guard: `/credential-lookup-preview`,
+ * `/studios/[slug]/results`, `/preview/osha-safety-record`, unresolved discovery.
+ */
+export function isCredentialsSitemapExcluded(path: string): boolean {
+  const withoutSuffix = path.split(/[?#]/, 1)[0] ?? "";
+  let pathname = withoutSuffix;
+  if (/^https?:\/\//i.test(withoutSuffix)) {
+    try {
+      pathname = new URL(path).pathname;
+    } catch {
+      return false;
+    }
+  }
+  if (pathname.length > 1 && pathname.endsWith("/")) pathname = pathname.slice(0, -1);
+  return pathname === "/credentials" || pathname.startsWith("/credentials/");
+}
+
+/**
  * Published /sitemap.xml children. The index reads this list and does not
  * probe `contractors` with `SELECT 1 ... LIMIT 1 OFFSET 40000`.
  *
@@ -72,6 +94,7 @@ export function isPublishableSitemapLoc(loc: string): boolean {
   if (url.protocol !== "https:" || url.host !== canonicalHost) return false;
   if (url.search !== "" || url.hash !== "") return false;
   if (SITEMAP_NOINDEX_PATHS.has(url.pathname)) return false;
+  if (isCredentialsSitemapExcluded(url.pathname)) return false;
   if (url.pathname.startsWith("/contractors/")) {
     const slug = decodeURIComponent(url.pathname.slice("/contractors/".length));
     if (!slug || slug.includes("/") || slug === "." || slug === "..") return false;
@@ -80,7 +103,13 @@ export function isPublishableSitemapLoc(loc: string): boolean {
 }
 
 function isSitemapPathAllowed(path: string): boolean {
-  return path.startsWith("/") && !path.includes("?") && !path.includes("#") && !SITEMAP_NOINDEX_PATHS.has(path);
+  return (
+    path.startsWith("/") &&
+    !path.includes("?") &&
+    !path.includes("#") &&
+    !SITEMAP_NOINDEX_PATHS.has(path) &&
+    !isCredentialsSitemapExcluded(path)
+  );
 }
 
 /**
