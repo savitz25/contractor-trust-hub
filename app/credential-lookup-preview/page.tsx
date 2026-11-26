@@ -2,11 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import fixture from "@/data/preview/contractor-credential-lookup.json";
+import { absoluteUrl } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
+const PREVIEW_PATH = "/credential-lookup-preview";
 export const metadata: Metadata = {
   title: "Credential lookup preview",
   robots: { index: false, follow: false },
+  alternates: { canonical: absoluteUrl(PREVIEW_PATH) },
+  openGraph: { url: absoluteUrl(PREVIEW_PATH) },
 };
 
 type Params = Promise<{ q?: string; jurisdiction?: string; type?: string; status?: string; record?: string }>;

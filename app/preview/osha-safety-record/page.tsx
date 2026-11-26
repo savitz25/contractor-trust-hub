@@ -11,12 +11,16 @@ import {
   previewRecords,
 } from "@/data/preview/con-osha-001-fixtures";
 import { oshaPreviewShowcaseAllowed } from "@/lib/osha/flag";
+import { absoluteUrl } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
 
+const OSHA_PREVIEW_PATH = "/preview/osha-safety-record";
 export const metadata: Metadata = {
   title: "OSHA safety record preview",
   robots: { index: false, follow: false },
+  alternates: { canonical: absoluteUrl(OSHA_PREVIEW_PATH) },
+  openGraph: { url: absoluteUrl(OSHA_PREVIEW_PATH) },
 };
 
 const OSHA_PREVIEW_SOURCE_LIMIT =
