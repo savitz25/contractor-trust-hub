@@ -164,6 +164,9 @@
     "tsx": "4.20.5",
     "typescript": "^5"
   },
+  "overrides": {
+    "source-map-js": "1.2.2"
+  },
   "engines": {
     "node": ">=20"
   }
