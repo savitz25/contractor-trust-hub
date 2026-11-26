@@ -5,7 +5,6 @@ import { ProfileViewed } from "@/components/analytics/profile-viewed";
 import { CompareToggle } from "@/components/compare/CompareToggle";
 import { ActivitySection } from "@/components/contractor/ActivitySection";
 import { CautionSummary } from "@/components/contractor/CautionSummary";
-import { InsuranceGuidance } from "@/components/contractor/InsuranceGuidance";
 import { PermitEvidenceSection } from "@/components/contractor/PermitEvidenceSection";
 import { ProjectFitBanner } from "@/components/contractor/ProjectFitBanner";
 import { RelatedEntitySection } from "@/components/contractor/RelatedEntitySection";
@@ -45,7 +44,9 @@ import {
 } from "@/lib/network/journey-handoff";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { displayStatusLabel, formatDateTime, statusLabel } from "@/lib/contractors/format";
+import { authoritativeLicenseStatus } from "@/lib/contractors/license-status";
 import { getOccupationInfo } from "@/lib/contractors/occupations";
+import { occupationLabel } from "@/lib/states/config";
 import { getContractorBySlug } from "@/lib/contractors/queries";
 import { withDbSession } from "@/lib/db";
 import {
@@ -194,6 +195,14 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   const verifyHref =
     stateSlug === "fl" ? "/verify" : `/verify?state=${stateSlug}`;
   const primary = contractor.licenses[0];
+  const statusPresentation = primary
+    ? authoritativeLicenseStatus({
+        sourceSystem: primary.sourceSystem,
+        primaryStatus: primary.primaryStatus,
+        secondaryStatus: primary.secondaryStatus,
+        statusNormalized: primary.statusNormalized,
+      })
+    : null;
   const entity = contractor.entities[0];
   const path = `/contractors/${encodeURIComponent(contractor.slug)}`;
   const location = profileLocationLine(
@@ -408,6 +417,16 @@ export default async function ContractorPage({ params, searchParams }: Props) {
         <h1 className="mt-1.5 text-[1.5rem] font-semibold leading-tight tracking-tight text-[var(--text)] sm:mt-2 sm:text-4xl">
           {contractor.displayName}
         </h1>
+        {primary && statusPresentation ? (
+          <p className="mt-2 text-sm font-medium leading-snug text-[var(--navy)] sm:text-[15px]">
+            {occupationLabel(primary.occupationCode)} {primary.externalKey} — {statusPresentation.word}
+            {statusPresentation.codeLabel ? (
+              <span className="mt-1 block text-xs font-normal text-[var(--muted)]">
+                {statusPresentation.codeLabel}
+              </span>
+            ) : null}
+          </p>
+        ) : null}
         {txTradeLabel ? (
           <p className="mt-2 text-sm font-medium text-[var(--navy)] sm:text-[15px]">
             {txTradeLabel}
@@ -446,7 +465,11 @@ export default async function ContractorPage({ params, searchParams }: Props) {
               : isOr
                 ? "Oregon CCB Active Licenses extract: type, status, location, and published bond/insurance fields. Confirm on the official CCB search before hiring."
                 : isAz
-                  ? "Arizona ROC current active posting list: class, category, status, and location when published. Confirm on the official ROC contractor search before hiring."
+                  ? statusPresentation &&
+                    statusPresentation.word !== "Current" &&
+                    statusPresentation.word !== "Active"
+                    ? `Arizona ROC license record: class, category, and status ${statusPresentation.word}. This page does not describe that record as the current active posting list. Confirm on the official ROC contractor search before hiring.`
+                    : "Arizona ROC current active posting list: class, category, status, and location when published. Confirm on the official ROC contractor search before hiring."
                   : isWa
                     ? "Washington L&I contractor extract: status, trade class when published, and location. Confirm on official L&I Verify before hiring."
               : "Evidence-first profile: who this business is, license and entity records, caution signals, and what to do next — not a score or endorsement."}
@@ -462,11 +485,11 @@ export default async function ContractorPage({ params, searchParams }: Props) {
           ) : null}
           {primary ? (
             <StatusBadge
-              status={primary.primaryStatus || primary.statusNormalized}
-              label={`${isNj ? "Registration" : "License"}: ${displayStatusLabel(
-                primary.statusNormalized,
-                primary.primaryStatus
-              )}`}
+              status={statusPresentation?.word || primary.statusNormalized}
+              label={`${isNj ? "Registration" : "License"}: ${
+                statusPresentation?.word ||
+                displayStatusLabel(primary.statusNormalized, primary.primaryStatus, primary.sourceSystem, primary.secondaryStatus)
+              }`}
             />
           ) : null}
           {isTx ? (
@@ -488,7 +511,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
                   : "Discipline records identified"
               }
             />
-          ) : !isThin ? (
+          ) : !isThin && !isFlFull ? (
             <StatusBadge
               status="unknown"
               label={
@@ -613,7 +636,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
         {isFlFull ? <CautionSummary contractor={contractor} /> : null}
 
         {/* Full dossier below the fold */}
-        <WhatWeChecked contractor={contractor} />
+        <WhatWeChecked contractor={contractor} oshaDisplayed={Boolean(oshaRecords && oshaRecords.length > 0)} />
 
         <LicensesSection licenses={contractor.licenses} />
 
@@ -646,7 +669,6 @@ export default async function ContractorPage({ params, searchParams }: Props) {
         ) : null}
         {!isThin ? <RelatedEntitySection contractor={contractor} /> : null}
 
-        {isFlFull ? <InsuranceGuidance contractor={contractor} /> : null}
         {isFlFull ? <ActivitySection contractor={contractor} /> : null}
         {isFlFull ? <PermitEvidenceSection contractor={contractor} /> : null}
         {isFlFull ? <HiringGuidance contractor={contractor} /> : null}

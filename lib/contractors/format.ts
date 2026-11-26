@@ -1,4 +1,5 @@
 import type { LicenseStatus } from "./types";
+import { authoritativeLicenseStatus } from "./license-status";
 
 export function formatDate(value: string | Date | null | undefined): string {
   if (!value) return "—";
@@ -53,10 +54,10 @@ export function statusTone(
   status: string | null | undefined
 ): "good" | "warn" | "bad" | "neutral" {
   const s = (status || "").toLowerCase();
-  if (s === "active" || s === "current") return "good";
+  if (!s || s === "other" || s === "unknown" || s.includes("unverified")) return "neutral";
   if (
-    s === "inactive" ||
-    s === "dissolved" ||
+    s.includes("inactive") ||
+    s.includes("dissolved") ||
     s.includes("expired") ||
     s.includes("revoked") ||
     s.includes("suspended") ||
@@ -68,19 +69,24 @@ export function statusTone(
   ) {
     return "bad";
   }
-  if (s.includes("pending")) return "warn";
-  if (s === "other" || s === "unknown" || !s) return "neutral";
+  if (s === "active" || s === "current") return "good";
+  if (s.includes("probation") || s.includes("pending")) return "warn";
   return "warn";
 }
 
-/** Prefer board raw status (Expired, Closed, …) over coarse normalized labels. */
+/** Prefer the authoritative board word. DBPR `C` is Current, not the letter C. */
 export function displayStatusLabel(
   normalized: string | null | undefined,
-  primaryRaw?: string | null | undefined
+  primaryRaw?: string | null | undefined,
+  sourceSystem?: string | null,
+  secondaryStatus?: string | null,
 ): string {
-  const raw = (primaryRaw || "").trim();
-  if (raw) return statusLabel(raw);
-  return statusLabel(normalized);
+  return authoritativeLicenseStatus({
+    sourceSystem,
+    primaryStatus: primaryRaw,
+    secondaryStatus,
+    statusNormalized: normalized,
+  }).word;
 }
 
 export function asLicenseStatus(value: string | null): LicenseStatus | null {

@@ -17,7 +17,12 @@ import { njCredentialPlainLabel } from "@/lib/states/nj-credentials";
 import { orCcbDisplayLabel } from "@/lib/states/or-ccb";
 import { txTradePlainLabel } from "@/lib/states/tx-trades";
 import { profileLocationLine } from "./county-display";
-import { displayStatusLabel, statusLabel } from "./format";
+import { statusLabel } from "./format";
+import {
+  authoritativeLicenseStatus,
+  FL_DISCIPLINE_NOT_DISPLAYED,
+  profileSourcePhrase,
+} from "./license-status";
 import { getOccupationInfo } from "./occupations";
 import {
   freshestVerifiedAt,
@@ -242,7 +247,8 @@ function stateContextLine(slug: EvidenceStateSlug): string {
 
 function disciplineLine(
   contractor: ContractorDetail,
-  isNj: boolean
+  isNj: boolean,
+  isFl: boolean,
 ): string {
   const n = contractor.discipline.length;
   if (n > 0) {
@@ -250,6 +256,7 @@ function disciplineLine(
       ? `${n} enforcement record(s) in our extracts — open the full report for dates and disposition`
       : `${n} discipline action(s) in our extracts — open the full report for dates and disposition`;
   }
+  if (isFl) return FL_DISCIPLINE_NOT_DISPLAYED;
   return isNj
     ? "No enforcement rows in our current extracts (not a guarantee of a clean history)"
     : "No discipline rows in our current extracts (not a guarantee of a clean history)";
@@ -271,7 +278,12 @@ function meaningLines(
   const points: Array<{ id: string; label: string; text: string }> = [];
 
   if (lic) {
-    const st = displayStatusLabel(lic.statusNormalized, lic.primaryStatus);
+    const st = authoritativeLicenseStatus({
+      sourceSystem: lic.sourceSystem,
+      primaryStatus: lic.primaryStatus,
+      secondaryStatus: lic.secondaryStatus,
+      statusNormalized: lic.statusNormalized,
+    }).word;
     const active =
       (lic.statusNormalized || "").toLowerCase() === "active" ||
       (lic.statusNormalized || "").toLowerCase() === "current";
@@ -303,6 +315,12 @@ function meaningLines(
       id: "disc",
       label: "Discipline in extract",
       text: `${contractor.discipline.length} board action(s) appear in our extracts. Read dates on the full report, then confirm on ${opts.board}.`,
+    });
+  } else if (opts.isFl) {
+    points.push({
+      id: "disc",
+      label: "Discipline",
+      text: FL_DISCIPLINE_NOT_DISPLAYED,
     });
   } else {
     points.push({
@@ -347,8 +365,16 @@ export function buildShareSummary(contractor: ContractorDetail): ShareSummaryMod
   const showEntity =
     (board.slug != null && stateHasEntityLinking(board.slug)) || Boolean(ent);
   const licenseStatus = lic
-    ? displayStatusLabel(lic.statusNormalized, lic.primaryStatus)
+    ? authoritativeLicenseStatus({
+        sourceSystem: lic.sourceSystem,
+        primaryStatus: lic.primaryStatus,
+        secondaryStatus: lic.secondaryStatus,
+        statusNormalized: lic.statusNormalized,
+      }).word
     : null;
+  const extractLabel = board.slug
+    ? profileSourcePhrase(board.slug, licenseStatus || "")
+    : board.extractLabel;
   const entityStatus = ent
     ? statusLabel(ent.status)
     : showEntity
@@ -367,9 +393,9 @@ export function buildShareSummary(contractor: ContractorDetail): ShareSummaryMod
     licenseStatus,
     entityStatus,
     showEntity,
-    disciplineLine: disciplineLine(contractor, board.isNj),
+    disciplineLine: disciplineLine(contractor, board.isNj, board.isFl),
     boardSource: board.boardSource,
-    extractLabel: board.extractLabel,
+    extractLabel,
     sourceSystem: lic?.sourceSystem || null,
     freshestAt: freshestVerifiedAt(contractor),
     fullReportPath: `/contractors/${encodeURIComponent(contractor.slug)}`,
@@ -378,7 +404,7 @@ export function buildShareSummary(contractor: ContractorDetail): ShareSummaryMod
     meaning: meaningLines(contractor, {
       slug: board.slug,
       board: board.boardSource,
-      extract: board.extractLabel,
+      extract: extractLabel,
       isFl: board.isFl,
       classLabel: classLabel(contractor, board.slug),
     }),
