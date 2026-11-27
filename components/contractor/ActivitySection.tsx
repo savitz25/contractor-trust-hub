@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { getActivitySignalsAsync, showUnlinkedPermitHistory } from "@/lib/contractors/activity-signals";
-import { getConfirmedDbprPermitEvidence } from "@/lib/contractors/permit-evidence";
+import { getConfirmedDbprPermitEvidenceForRequest } from "@/lib/contractors/permit-evidence-request";
 import type { ContractorDetail } from "@/lib/contractors/types";
 
 export async function ActivitySection({
@@ -10,7 +10,7 @@ export async function ActivitySection({
 }) {
   const [signals, permits] = await Promise.all([
     getActivitySignalsAsync(contractor),
-    getConfirmedDbprPermitEvidence(contractor.id),
+    getConfirmedDbprPermitEvidenceForRequest(contractor.id),
   ]);
   if (!showUnlinkedPermitHistory({
     activityStatus: signals.status,

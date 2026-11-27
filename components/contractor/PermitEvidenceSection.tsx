@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { getConfirmedDbprPermitEvidence } from "@/lib/contractors/permit-evidence";
+import { getConfirmedDbprPermitEvidenceForRequest } from "@/lib/contractors/permit-evidence-request";
 import type { ContractorDetail } from "@/lib/contractors/types";
 
 /**
@@ -10,7 +10,7 @@ import type { ContractorDetail } from "@/lib/contractors/types";
  * finding.
  */
 export async function PermitEvidenceSection({ contractor }: { contractor: ContractorDetail }) {
-  const evidence = await getConfirmedDbprPermitEvidence(contractor.id);
+  const evidence = await getConfirmedDbprPermitEvidenceForRequest(contractor.id);
 
   return (
     <section

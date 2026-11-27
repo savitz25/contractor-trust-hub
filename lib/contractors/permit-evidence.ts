@@ -15,6 +15,7 @@
 import {
   fetchPermitEvidenceCandidates,
   fetchPermitEvidenceTotal,
+  loadPermitEvidenceReads,
   type RawPermitEvidenceRow,
 } from "@/lib/property/permit-evidence-db";
 
@@ -168,13 +169,20 @@ export async function getConfirmedDbprPermitEvidence(
   } = {}
 ): Promise<PermitEvidenceState> {
   const limit = options.limit ?? 10;
-  const fetchCandidates = options.fetchCandidates ?? fetchPermitEvidenceCandidates;
-  const fetchTotal = options.fetchTotal ?? fetchPermitEvidenceTotal;
 
   let candidates: RawPermitEvidenceRow[];
   let total: number;
   try {
-    [candidates, total] = await Promise.all([fetchCandidates(contractorId), fetchTotal(contractorId)]);
+    if (options.fetchCandidates || options.fetchTotal) {
+      const fetchCandidates = options.fetchCandidates ?? fetchPermitEvidenceCandidates;
+      const fetchTotal = options.fetchTotal ?? fetchPermitEvidenceTotal;
+      [candidates, total] = await Promise.all([
+        fetchCandidates(contractorId),
+        fetchTotal(contractorId),
+      ]);
+    } else {
+      ({ candidates, total } = await loadPermitEvidenceReads(contractorId));
+    }
   } catch {
     return { status: "unavailable" };
   }

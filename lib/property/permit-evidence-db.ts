@@ -41,6 +41,30 @@ async function licenseIdsForContractor(contractorId: string): Promise<string[]> 
   return rows.map((r) => r.id);
 }
 
+type PermitReadDeps = {
+  licenseIds?: (contractorId: string) => Promise<string[]>;
+  candidates?: (contractorId: string, licenseIds: string[]) => Promise<RawPermitEvidenceRow[]>;
+  total?: (contractorId: string, licenseIds: string[]) => Promise<number>;
+};
+
+/**
+ * One license-id lookup, then the candidate page and the true count together.
+ * The two profile sections used to call the candidate and count readers
+ * separately, and each reader repeated the license lookup.
+ */
+export async function loadPermitEvidenceReads(
+  contractorId: string,
+  deps: PermitReadDeps = {}
+): Promise<{ candidates: RawPermitEvidenceRow[]; total: number }> {
+  const licenseIds = await (deps.licenseIds ?? licenseIdsForContractor)(contractorId);
+  if (!licenseIds.length) return { candidates: [], total: 0 };
+  const [candidates, total] = await Promise.all([
+    (deps.candidates ?? fetchPermitEvidenceCandidatesWithLicenses)(contractorId, licenseIds),
+    (deps.total ?? fetchPermitEvidenceTotalWithLicenses)(contractorId, licenseIds),
+  ]);
+  return { candidates, total };
+}
+
 /**
  * SQL-level cap on how many raw candidate rows are scanned for display/dedup purposes only. This is
  * NOT the source of the displayed total count (see fetchPermitEvidenceTotal) -- it exists purely so a
@@ -66,6 +90,13 @@ export async function fetchPermitEvidenceCandidates(
 ): Promise<RawPermitEvidenceRow[]> {
   const licenseIds = await licenseIdsForContractor(contractorId);
   if (!licenseIds.length) return []; // No license on this profile -> no attribution can reference it. No query needed.
+  return fetchPermitEvidenceCandidatesWithLicenses(contractorId, licenseIds);
+}
+
+async function fetchPermitEvidenceCandidatesWithLicenses(
+  contractorId: string,
+  licenseIds: string[]
+): Promise<RawPermitEvidenceRow[]> {
   return query<RawPermitEvidenceRow>(
     `
     SELECT
@@ -111,6 +142,13 @@ export async function fetchPermitEvidenceCandidates(
 export async function fetchPermitEvidenceTotal(contractorId: string): Promise<number> {
   const licenseIds = await licenseIdsForContractor(contractorId);
   if (!licenseIds.length) return 0;
+  return fetchPermitEvidenceTotalWithLicenses(contractorId, licenseIds);
+}
+
+async function fetchPermitEvidenceTotalWithLicenses(
+  contractorId: string,
+  licenseIds: string[]
+): Promise<number> {
   const rows = await query<{ n: string }>(
     `
     SELECT count(*) AS n
