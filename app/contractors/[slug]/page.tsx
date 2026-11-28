@@ -47,7 +47,8 @@ import { StatusBadge } from "@/components/ui/StatusBadge";
 import { displayStatusLabel, formatDateTime, statusLabel } from "@/lib/contractors/format";
 import { getOccupationInfo } from "@/lib/contractors/occupations";
 import { getContractorBySlug } from "@/lib/contractors/queries";
-import { withDbSession } from "@/lib/db";
+import { dbDiagnosticCode, withDbSession } from "@/lib/db";
+import { publicProfileDbMessage } from "@/lib/public-error";
 import {
   isSoftProfileLookupError,
   isTransientProfileDbError,
@@ -147,6 +148,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
     contractor = await getContractorBySlug(slug);
   } catch (e) {
     if (isTransientProfileDbError(e) || !isSoftProfileLookupError(e)) throw e;
+    console.error("[profile] lookup failed", dbDiagnosticCode(e));
     return (
       <main className="mx-auto max-w-6xl px-4 py-12 sm:px-6 sm:py-16">
         <h1 className="text-2xl font-semibold text-[var(--text)]">Unable to load Trust Report</h1>
@@ -154,7 +156,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
           We could not load this contractor profile right now. Please try again in a few minutes.
         </p>
         <p className="mt-2 text-xs text-[var(--muted)]">
-          {e instanceof Error ? e.message : "Database connection failed."}
+          {publicProfileDbMessage()}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <Link

@@ -89,7 +89,7 @@ function getPool(): Pool {
   });
 
   pool.on("error", (err) => {
-    console.error("[db] idle client error", err.message);
+    console.error("[db] idle client error", dbDiagnosticCode(err));
   });
 
   return pool;
@@ -125,7 +125,20 @@ export function isDbQueryTimeout(err: unknown): boolean {
   );
 }
 
-/** Stable product-facing error; technical detail stays in logs. */
+const NODE_DIAGNOSTIC_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EPIPE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "ETIMEDOUT",
+  "ERR_INVALID_URL",
+]);
+
+/**
+ * Stable product-facing error. Driver text is not returned.
+ * Connect and query timeouts keep their existing public sentences.
+ */
 export function dbUserFacingError(err: unknown): string {
   if (isDbConnectTimeout(err) || isDbCapacityError(err)) {
     return "timeout exceeded when trying to connect";
@@ -133,20 +146,31 @@ export function dbUserFacingError(err: unknown): string {
   if (isDbQueryTimeout(err)) {
     return "search took too long — try a more specific name or license number";
   }
-  return err instanceof Error ? err.message : "database error";
+  return "database error";
 }
 
-function logDbError(phase: string, err: unknown, sqlPreview: string): void {
-  const msg = err instanceof Error ? err.message : String(err);
+/** Log token only: kind plus an allowlisted node code or five-character SQLSTATE. */
+export function dbDiagnosticCode(err: unknown): string {
+  const message = err instanceof Error ? err.message : "";
   const kind = isDbConnectTimeout(err)
     ? "connect_timeout"
     : isDbQueryTimeout(err)
       ? "query_timeout"
       : isDbCapacityError(err)
         ? "capacity"
-        : "other";
+        : message.startsWith("DATABASE_URL is not set") || message.startsWith("DATABASE_URL is missing or invalid")
+          ? "config"
+          : "other";
+  const parts = [`kind=${kind}`];
+  const code = err !== null && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : "";
+  if (/^[0-9A-Z]{5}$/.test(code)) parts.push(`pg=${code}`);
+  else if (NODE_DIAGNOSTIC_CODES.has(code)) parts.push(`node=${code}`);
+  return parts.join(" ");
+}
+
+function logDbError(phase: string, err: unknown, sqlPreview: string): void {
   console.error(
-    `[db] ${phase} kind=${kind} msg=${msg.slice(0, 200)} sql=${sqlPreview.slice(0, 80).replace(/\s+/g, " ")}`
+    `[db] ${phase} ${dbDiagnosticCode(err)} sql=${sqlPreview.slice(0, 80).replace(/\s+/g, " ")}`
   );
 }
 

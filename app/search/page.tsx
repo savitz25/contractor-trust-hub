@@ -8,6 +8,8 @@ import { GeographyNotice } from "@/components/ask/GeographyNotice";
 import { readAskRequest,researchRoute } from "@/lib/ask/request";
 import { askHref } from "@/lib/ask/url";
 import { planContractorSearch } from "@/lib/search/contractor-discovery";
+import { dbDiagnosticCode } from "@/lib/db";
+import { isSafeApplicationErrorCode } from "@/lib/public-error";
 import {
   contractorRequestErrorResponse,
   contractorUnsupportedElectricalResponse,
@@ -36,8 +38,8 @@ async function execute(request: ContractorExecutionRequest): Promise<SearchRespo
   } catch (error) {
     if (error instanceof Error && error.message === "unsupported_florida_electrical_source") return contractorUnsupportedElectricalResponse(request);
     const code = error instanceof Error ? error.message : "execution_failed";
-    if (/^(invalid_|unsupported_|clarification_)/.test(code)) return contractorRequestErrorResponse(error, request);
-    console.error("[contractor-search] source unavailable");
+    if (isSafeApplicationErrorCode(code, ["invalid_", "unsupported_", "clarification_"])) return contractorRequestErrorResponse(error, request);
+    console.error("[contractor-search] source unavailable", dbDiagnosticCode(error));
     return { resultState: "BACKEND_UNAVAILABLE", queryInterpretation: {}, limitations: ["Contractor credential research is temporarily unavailable. Your query was not broadened or replaced."] };
   }
 }

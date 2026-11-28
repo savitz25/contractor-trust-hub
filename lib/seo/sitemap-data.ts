@@ -7,7 +7,7 @@ import {
   listSearchableContractorSlugs,
   SITEMAP_PAGE_SIZE,
 } from "@/lib/contractors/queries";
-import { isDbCapacityError, isDbConnectTimeout, isDbQueryTimeout } from "@/lib/db";
+import { dbDiagnosticCode, isDbCapacityError, isDbConnectTimeout, isDbQueryTimeout } from "@/lib/db";
 import { discoveryPath, getLiveDiscoveryStates } from "@/lib/discovery/config";
 import { absoluteUrl, getSiteUrl } from "@/lib/site";
 
@@ -45,8 +45,7 @@ export function isTransientSitemapFailure(error: unknown): boolean {
 }
 
 function logSitemapRecovery(scope: string, error: unknown): void {
-  const message = error instanceof Error ? error.message : String(error);
-  console.error(`[sitemap] ${scope} kind=transient msg=${message.slice(0, 200)}`);
+  console.error(`[sitemap] ${scope} ${dbDiagnosticCode(error)}`);
 }
 
 function validLastmod(value: string | null | undefined): string | undefined {

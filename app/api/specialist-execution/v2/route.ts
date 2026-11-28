@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { dbDiagnosticCode } from "@/lib/db";
+import { isSafeApplicationErrorCode } from "@/lib/public-error";
 import {
   contractorCapabilityContract,
   contractorRequestErrorResponse,
@@ -40,8 +42,8 @@ export async function GET(request: Request) {
   } catch (error) {
     const code = error instanceof Error ? error.message : "execution_failed";
     if (code === "unsupported_florida_electrical_source") return NextResponse.json(contractorUnsupportedElectricalResponse(body), { status: 422 });
-    const clientError = /^(invalid_|unsupported_|clarification_)/.test(code);
-    if (!clientError) console.error("[specialist-execution-v2] execution failed", code);
+    const clientError = isSafeApplicationErrorCode(code, ["invalid_", "unsupported_", "clarification_"]);
+    if (!clientError) console.error("[specialist-execution-v2] execution failed", dbDiagnosticCode(error));
     const response = clientError ? contractorRequestErrorResponse(error, body) : { contract: "trusthub-specialist-execution-v2", hub: "contractor", resultState: "BACKEND_UNAVAILABLE", errorCode: "execution_unavailable" };
     return NextResponse.json(response, { status: clientError ? responseStatus(response) || 400 : 503 });
   }
@@ -60,8 +62,8 @@ export async function POST(request: Request) {
   } catch (error) {
     const code = error instanceof Error ? error.message : "execution_failed";
     if (code === "unsupported_florida_electrical_source") return NextResponse.json(contractorUnsupportedElectricalResponse(body), { status: 422 });
-    const clientError = /^(invalid_|unsupported_|clarification_)/.test(code);
-    if (!clientError) console.error("[specialist-execution-v2] execution failed", code);
+    const clientError = isSafeApplicationErrorCode(code, ["invalid_", "unsupported_", "clarification_"]);
+    if (!clientError) console.error("[specialist-execution-v2] execution failed", dbDiagnosticCode(error));
     const response = clientError ? contractorRequestErrorResponse(error, body) : { contract: "trusthub-specialist-execution-v2", hub: "contractor", resultState: "BACKEND_UNAVAILABLE", errorCode: "execution_unavailable" };
     return NextResponse.json(response, { status: clientError ? responseStatus(response) || 400 : 503 });
   }

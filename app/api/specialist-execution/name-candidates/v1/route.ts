@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { dbDiagnosticCode } from "@/lib/db";
+import { isSafeApplicationErrorCode } from "@/lib/public-error";
 import {
   executeContractorNameCandidates,
   nameCandidatesCapability,
@@ -22,8 +24,8 @@ async function respond(body: unknown) {
     return NextResponse.json(result, { status: httpStatus(result), headers: { "Cache-Control": ok ? "public, max-age=30, s-maxage=60" : "no-store" } });
   } catch (error) {
     const code = error instanceof Error ? error.message : "";
-    if (/^(invalid_|unsupported_)/.test(code)) return NextResponse.json(nameCandidatesRequestError(error), { status: 400, headers: { "Cache-Control": "no-store" } });
-    console.error("[name-candidates-v1] execution failed", code);
+    if (isSafeApplicationErrorCode(code, ["invalid_", "unsupported_"])) return NextResponse.json(nameCandidatesRequestError(error), { status: 400, headers: { "Cache-Control": "no-store" } });
+    console.error("[name-candidates-v1] execution failed", dbDiagnosticCode(error));
     return NextResponse.json({ ...nameCandidatesRequestError(new Error("execution_unavailable")), resultState: "SOURCE_FAILURE", failureKind: "unavailable" }, { status: 503, headers: { "Cache-Control": "no-store" } });
   }
 }

@@ -70,11 +70,10 @@ export default async function VerifyPage({ searchParams }: Props) {
       results = res.results;
       mode = res.mode;
     } catch (e) {
-      const { dbUserFacingError } = await import("@/lib/db");
+      const { dbDiagnosticCode, dbUserFacingError } = await import("@/lib/db");
       error = dbUserFacingError(e);
       console.error(
-        `[verify] search failed state=${state.slug} qLen=${q.length} work=${work || "-"}:`,
-        error
+        `[verify] search failed state=${state.slug} qLen=${q.length} work=${work || "-"} code=${dbDiagnosticCode(e)}`
       );
     }
   }
