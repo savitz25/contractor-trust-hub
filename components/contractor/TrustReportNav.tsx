@@ -1,10 +1,10 @@
 const LINKS = [
   { href: "#identity", label: "Identity" },
   { href: "#licenses", label: "Licenses" },
+  { href: "#source-register", label: "Sources" },
   { href: "#caution", label: "Caution" },
   { href: "#entity", label: "Entity" },
   { href: "#related-entity", label: "Related" },
-  { href: "#insurance", label: "Insurance" },
   { href: "#activity", label: "Activity" },
   { href: "#next-actions", label: "Next" },
 ] as const;

@@ -2,9 +2,27 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { credentialsPublished, searchCredentials, credentialLabel, credentialJurisdiction, credentialRegulator, credentialGrain } from "@/lib/credentials/certified";
+import { pageMetadata } from "@/lib/seo/page-meta";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Credential Lookup", description: "Look up government regulatory credentials separately from Contractor Trust Hub business profiles." };
+
+const LOOKUP_TITLE = "Credential Lookup";
+const LOOKUP_DESCRIPTION =
+  "Look up government regulatory credentials separately from Contractor Trust Hub business profiles. A standalone credential is not a verified contractor business.";
+
+export const metadata: Metadata = {
+  ...pageMetadata({
+    title: LOOKUP_TITLE,
+    description: LOOKUP_DESCRIPTION,
+    path: "/credentials",
+    noIndex: true,
+  }),
+  robots: {
+    index: false,
+    follow: true,
+    googleBot: { index: false, follow: true },
+  },
+};
 
 type Search = Promise<{ q?: string; state?: string; type?: string; status?: string }>;
 

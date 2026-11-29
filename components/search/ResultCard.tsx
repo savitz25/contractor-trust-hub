@@ -34,7 +34,14 @@ function signalTone(
     return "warn";
   }
   // Prefer raw board status when present (Expired vs coarse Inactive)
-  return statusTone(result.primaryStatus || result.licenseStatus);
+  return statusTone(
+    displayStatusLabel(
+      result.licenseStatus,
+      result.primaryStatus,
+      result.sourceSystem,
+      result.secondaryStatus,
+    ),
+  );
 }
 
 const toneBar: Record<string, string> = {
@@ -176,7 +183,12 @@ export function ResultCard({
         <span className="inline-flex items-center gap-1.5 text-xs text-[var(--muted)]">
           <span className={`h-1.5 w-1.5 rounded-full ${toneBar[licTone]}`} aria-hidden />
           {isNj ? "Registration" : "License"}{" "}
-          {displayStatusLabel(result.licenseStatus, result.primaryStatus)}
+          {displayStatusLabel(
+            result.licenseStatus,
+            result.primaryStatus,
+            result.sourceSystem,
+            result.secondaryStatus,
+          )}
         </span>
         {isTx && trade ? (
           <span className="inline-flex max-w-full items-center gap-1.5 text-xs font-medium text-[var(--navy)]">
@@ -327,10 +339,17 @@ export function ResultCard({
               </span>
             ) : null}
             <StatusBadge
-              status={result.primaryStatus || result.licenseStatus}
+              status={displayStatusLabel(
+                result.licenseStatus,
+                result.primaryStatus,
+                result.sourceSystem,
+                result.secondaryStatus,
+              )}
               label={`${isNj ? "Registration" : "License"}: ${displayStatusLabel(
                 result.licenseStatus,
-                result.primaryStatus
+                result.primaryStatus,
+                result.sourceSystem,
+                result.secondaryStatus,
               )}`}
             />
             {result.entityStatus ? (

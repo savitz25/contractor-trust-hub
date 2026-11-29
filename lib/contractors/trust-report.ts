@@ -7,6 +7,7 @@ import {
   type EvidenceStateSlug,
 } from "@/lib/states/evidence-copy";
 import { formatDate, matchMethodLabel, statusLabel } from "./format";
+import { authoritativeLicenseStatus, FL_DISCIPLINE_NOT_DISPLAYED, profileSourcePhrase } from "./license-status";
 import { getOccupationInfo } from "./occupations";
 import type { ContractorDetail, EntityDetail, LicenseDetail } from "./types";
 
@@ -199,11 +200,12 @@ export function buildEvidencePillars(contractor: ContractorDetail): EvidencePill
       id: "license",
       label: licenseLabel,
       statusLine: lic
-        ? statusLabel(
-            isWa || isAz || isLa || isMs || isKy
-              ? lic.primaryStatus || lic.statusNormalized
-              : lic.statusNormalized
-          )
+        ? authoritativeLicenseStatus({
+            sourceSystem: lic.sourceSystem,
+            primaryStatus: lic.primaryStatus,
+            secondaryStatus: lic.secondaryStatus,
+            statusNormalized: lic.statusNormalized,
+          }).word
         : "Not on profile",
       detail: lic ? `${lic.externalKey} · ${occLabel}` : noLicenseDetail,
       tone: licenseTone,
@@ -510,11 +512,18 @@ export function findDiscrepancies(contractor: ContractorDetail): DataDiscrepancy
     });
   }
 
+  const licenseWord = authoritativeLicenseStatus({
+    sourceSystem: lic.sourceSystem,
+    primaryStatus: lic.primaryStatus,
+    secondaryStatus: lic.secondaryStatus,
+    statusNormalized: lic.statusNormalized,
+  }).word;
+
   if (isActiveStatus(lic.statusNormalized) && isInactiveish(ent.status)) {
     out.push({
       id: "status-active-dissolved",
       title: "License active, entity status is not",
-      detail: `${board} shows ${statusLabel(lic.statusNormalized)}; entity filing shows ${statusLabel(ent.status)}. Re-check both before you sign — confirm which party is contracting.`,
+      detail: `${board} shows ${licenseWord}; entity filing shows ${statusLabel(ent.status)}. Re-check both before you sign — confirm which party is contracting.`,
       severity: "attention",
     });
   }
@@ -523,7 +532,7 @@ export function findDiscrepancies(contractor: ContractorDetail): DataDiscrepancy
     out.push({
       id: "status-inactive-active",
       title: "License not active, entity filing looks active",
-      detail: `${board} shows ${statusLabel(lic.statusNormalized)}; entity filing shows ${statusLabel(ent.status)}. An active business filing does not replace an active construction credential.`,
+      detail: `${board} shows ${licenseWord}; entity filing shows ${statusLabel(ent.status)}. An active business filing does not replace an active construction credential.`,
       severity: "attention",
     });
   }
@@ -540,7 +549,15 @@ export function buildConsumerMeaning(contractor: ContractorDetail): HiringPoint[
   const ent = contractor.entities[0];
   const slug = homeSlug(contractor);
   const board = boardName(slug);
-  const extract = extractPhrase(slug);
+  const statusWord = lic
+    ? authoritativeLicenseStatus({
+        sourceSystem: lic.sourceSystem,
+        primaryStatus: lic.primaryStatus,
+        secondaryStatus: lic.secondaryStatus,
+        statusNormalized: lic.statusNormalized,
+      }).word
+    : "";
+  const extract = profileSourcePhrase(slug, statusWord);
   const points: HiringPoint[] = [];
   const isTsbpe = (lic?.sourceSystem || "").toLowerCase() === "tx_tsbpe";
 
@@ -549,14 +566,14 @@ export function buildConsumerMeaning(contractor: ContractorDetail): HiringPoint[
       points.push({
         id: "lic-active",
         label: "License status",
-        text: `${lic.externalKey} is ${statusLabel(lic.primaryStatus || lic.statusNormalized)} in our ${extract}. Re-check ${board} the day you hire.`,
+        text: `${lic.externalKey} is ${statusWord} in our ${extract}. Re-check ${board} the day you hire.`,
         tone: "good",
       });
     } else {
       points.push({
         id: "lic-status",
         label: "License status",
-        text: `${lic.externalKey} shows as ${statusLabel(lic.primaryStatus || lic.statusNormalized)} in our ${extract}. Confirm current status on the official ${board} site before relying on it.`,
+        text: `${lic.externalKey} shows as ${statusWord} in our ${extract}. Confirm current status on the official ${board} site before relying on it.`,
         tone: isInactiveish(lic.statusNormalized) ? "bad" : "warn",
       });
     }
@@ -627,7 +644,14 @@ export function buildConsumerMeaning(contractor: ContractorDetail): HiringPoint[
       text: `${contractor.discipline.length} board action(s) appear in our extracts. Read dates and disposition below, then confirm on ${board} if it matters to your decision.`,
       tone: "warn",
     });
-  } else if (slug === "az" || slug === "fl" || slug === "nj") {
+  } else if (slug === "fl") {
+    points.push({
+      id: "no-disc",
+      label: "Discipline",
+      text: FL_DISCIPLINE_NOT_DISPLAYED,
+      tone: "neutral",
+    });
+  } else if (slug === "az" || slug === "nj") {
     points.push({
       id: "no-disc",
       label: "Discipline in extract",

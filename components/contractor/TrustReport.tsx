@@ -6,6 +6,8 @@ import {
   matchMethodLabel,
   statusLabel,
 } from "@/lib/contractors/format";
+import { authoritativeLicenseStatus, FL_DISCIPLINE_NOT_DISPLAYED } from "@/lib/contractors/license-status";
+import { shouldOmitFloridaDisciplineModule } from "@/lib/contractors/source-register";
 import { getOccupationInfo } from "@/lib/contractors/occupations";
 import {
   buildConsumerMeaning,
@@ -379,6 +381,12 @@ export function LicensesSection({ licenses }: { licenses: ContractorDetail["lice
                       : isMs
                         ? msSbcDisplayLabel(lic.occupationCode)
               : occ.label;
+          const licenseStatus = authoritativeLicenseStatus({
+            sourceSystem: lic.sourceSystem,
+            primaryStatus: lic.primaryStatus,
+            secondaryStatus: lic.secondaryStatus,
+            statusNormalized: lic.statusNormalized,
+          });
           const officialSuffix = isTx ? txTradeOfficialSuffix(lic.occupationCode) : null;
           return (
             <article
@@ -396,16 +404,17 @@ export function LicensesSection({ licenses }: { licenses: ContractorDetail["lice
                     </span>
                   ) : null}
                   <StatusBadge
-                    status={lic.statusNormalized}
-                    label={`${isNj ? "Registration" : "License"}: ${statusLabel(
-                      isWa || isAz || isLa || isMs ? lic.primaryStatus || lic.statusNormalized : lic.statusNormalized
-                    )}`}
+                    status={licenseStatus.word}
+                    label={`${isNj ? "Registration" : "License"}: ${licenseStatus.word}`}
                   />
                 </div>
               </div>
               <p className="mt-2 text-sm font-semibold leading-snug text-[var(--text)] sm:text-[15px]">
                 {label}
               </p>
+              {licenseStatus.codeLabel ? (
+                <p className="mt-1 text-xs text-[var(--muted)]">{licenseStatus.codeLabel}</p>
+              ) : null}
               {isTx ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <span className="inline-flex rounded-full border border-[var(--navy)]/15 bg-[var(--navy)]/[0.04] px-2 py-0.5 text-[11px] font-medium text-[var(--navy)]">
@@ -863,6 +872,7 @@ export function DisciplineSection({
 }) {
   const hasActions = discipline.length > 0;
   const slug = evidenceSlug ?? evidenceSlugFromHomeState(homeState);
+  if (shouldOmitFloridaDisciplineModule(slug, discipline.length)) return null;
   const title = disciplineSectionTitle(slug);
   const blurb = disciplineSectionBlurb(slug);
   const recordWord = slug === "nj" ? "Enforcement" : "Discipline";
@@ -1207,10 +1217,13 @@ export function SourcesFooter({
             <li>
               <span className="font-medium text-[var(--text)]">Discipline</span>
               <br />
-              Florida board discipline extracts when linked in our load
-              {contractor.discipline[0]?.lastVerifiedAt
-                ? ` · latest row in our data ${formatDateTime(contractor.discipline[0].lastVerifiedAt)}`
-                : ""}
+              {contractor.discipline.length > 0
+                ? `Florida board discipline rows displayed on this page${
+                    contractor.discipline[0]?.lastVerifiedAt
+                      ? ` · latest row in our data ${formatDateTime(contractor.discipline[0].lastVerifiedAt)}`
+                      : ""
+                  }`
+                : FL_DISCIPLINE_NOT_DISPLAYED}
             </li>
           </>
         ) : null}

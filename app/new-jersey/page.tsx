@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { StateGatewayV2Pilot } from "@/components/states/state-gateway-v2-pilot";
 import { NewJerseyContractorPage } from "@/components/new-jersey/nj-state-page";
 import { JsonLd } from "@/components/seo/JsonLd";
 import { buildNewJerseyContractorJsonLd } from "@/lib/new-jersey-intelligence/jsonld";
@@ -17,6 +18,7 @@ export default function NewJerseyIntelligencePage() {
   const snapshot = loadNewJerseyContractorView();
   return (
     <>
+      <StateGatewayV2Pilot slug="new-jersey" />
       <JsonLd data={buildNewJerseyContractorJsonLd(snapshot)} />
       <NewJerseyContractorPage snapshot={snapshot} />
     </>

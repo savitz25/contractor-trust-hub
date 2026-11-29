@@ -1,5 +1,6 @@
 import type { ContractorDetail } from "@/lib/contractors/types";
 import { hasRelatedEntitySignal } from "@/lib/contractors/entity-signals";
+import { FL_DISCIPLINE_NOT_DISPLAYED } from "@/lib/contractors/license-status";
 
 export function CautionSummary({ contractor }: { contractor: ContractorDetail }) {
   const disc = contractor.discipline.length;
@@ -7,7 +8,7 @@ export function CautionSummary({ contractor }: { contractor: ContractorDetail })
   const thin = contractor.isThinProfile;
 
   let headline: string;
-  let tone: "ok" | "warn" | "info";
+  let tone: "warn" | "info";
   if (disc > 0) {
     headline = "Discipline records identified in board extracts";
     tone = "warn";
@@ -18,16 +19,14 @@ export function CautionSummary({ contractor }: { contractor: ContractorDetail })
     headline = "Limited data in this section — treat missing fields as unknown";
     tone = "info";
   } else {
-    headline = "No discipline records identified in current extracts";
-    tone = "ok";
+    headline = FL_DISCIPLINE_NOT_DISPLAYED;
+    tone = "info";
   }
 
   const ring =
     tone === "warn"
       ? "border-amber-200 bg-amber-50/90"
-      : tone === "ok"
-        ? "border-emerald-200 bg-emerald-50/80"
-        : "border-[var(--border)] bg-[var(--panel)]";
+      : "border-[var(--border)] bg-[var(--panel)]";
 
   return (
     <div id="caution-summary" className={`rounded-2xl border px-4 py-3 sm:px-5 ${ring}`}>
@@ -40,7 +39,7 @@ export function CautionSummary({ contractor }: { contractor: ContractorDetail })
           · Discipline:{" "}
           {disc > 0
             ? `${disc} record(s) linked in board extracts`
-            : "None identified in current extracts (not a warranty of clean history)"}
+            : FL_DISCIPLINE_NOT_DISPLAYED}
         </li>
         <li>
           · Related-entity signals:{" "}
