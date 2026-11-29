@@ -17,6 +17,7 @@ import {
   resolveDiscoverySegment,
 } from "@/lib/discovery/config";
 import { discoveryMetadata } from "@/lib/discovery/metadata";
+import { kingPageDecision } from "@/lib/discovery/washington-king-pagination";
 import {
   countByTrade,
   countCountiesForTrade,
@@ -34,7 +35,7 @@ type Props = {
   searchParams: Promise<{ page?: string }>;
 };
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
+export async function generateMetadata({ params, searchParams }: Props): Promise<Metadata> {
   const { segment } = await params;
   const state = getDiscoveryState(PUBLIC);
   if (!state) return { title: "Not found" };
@@ -44,12 +45,38 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (resolved.kind === "county") {
     const geo = resolved.county;
     const place = waGeoLabel(geo);
-    return discoveryMetadata({
+    const base = discoveryMetadata({
       state,
       county: geo,
       title: `${place} WA Contractors — L&I License Evidence`,
       description: `Browse Washington L&I contractor licenses associated with ${place}. Official contractor-license extract — not a marketplace.`,
     });
+    if (geo.slug !== "king") return base;
+    const sp = await searchParams;
+    let lastPage: number | null = null;
+    try {
+      const listed = await listDiscoveryContractors({
+        publicStateSlug: PUBLIC,
+        county: geo,
+        limit: 1,
+        offset: 0,
+        strict: true,
+      });
+      lastPage = Math.max(1, Math.ceil(listed.total / DISCOVERY_PAGE_SIZE));
+    } catch {
+      // Count failure must not emit a page-specific canonical.
+      lastPage = null;
+    }
+    const decision = kingPageDecision(
+      discoveryPath(state, { countySlug: geo.slug }),
+      sp.page,
+      lastPage,
+    );
+    return {
+      ...base,
+      alternates: { canonical: decision.canonical },
+      openGraph: base.openGraph ? { ...base.openGraph, url: decision.canonical } : undefined,
+    };
   }
 
   const { trade } = resolved;
@@ -64,7 +91,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function WashingtonSegmentPage({ params, searchParams }: Props) {
   const { segment } = await params;
   const sp = await searchParams;
-  const page = Math.max(1, Number(sp.page) || 1);
+  const page = segment === "king"
+    ? kingPageDecision("/washington/king", sp.page, null).effectivePage
+    : Math.max(1, Number(sp.page) || 1);
   const state = getDiscoveryState(PUBLIC);
   if (!state) notFound();
 
