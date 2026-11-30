@@ -67,6 +67,7 @@
     "test:wv-con-001": "npx --yes tsx --test scripts/test_wv_con_001.ts",
     "typecheck": "tsc --noEmit",
     "test:posthog-privacy": "tsx --test lib/analytics/privacy.test.ts",
+    "test:sentry-privacy": "tsx --test lib/sentry/privacy.test.ts",
     "test:fl-seo-server-render-001": "npx --yes tsx --test scripts/test_fl_seo_server_render_001.ts",
     "test:fl-dir-perf-001": "npx --yes tsx --tsconfig scripts/tsconfig.fl-county-code.json --test scripts/test_fl_dir_perf_001.ts",
     "test:fl-dir-perf-002": "npx --yes tsx --tsconfig scripts/tsconfig.fl-county-code.json --test scripts/test_fl_dir_perf_002.ts",
@@ -145,6 +146,7 @@
     "check:metrics-r2": "node --import tsx scripts/build_network_metrics_v1.mjs --check && tsx --test scripts/test_metrics_r2.ts scripts/test_metrics_homepage_r2.tsx"
   },
   "dependencies": {
+    "@sentry/nextjs": "11.12.0",
     "next": "16.4.6",
     "pg": "^8.23.0",
     "posthog-js": "^1.447.7",
