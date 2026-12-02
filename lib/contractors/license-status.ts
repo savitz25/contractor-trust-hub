@@ -1,7 +1,9 @@
 /**
  * Board status words for Trust Report V2 R1.
  * DBPR letters use the checked dictionary only. Unknown letters stay codes.
- * Title, description, and body must share the returned word.
+ * Title, description, and body share this official word.
+ * Present-tense wording, when a recorded expiration has passed, is presentLicenseStatus.
+ * That helper must not replace the word returned here.
  */
 
 import { sourceExtractLabel, type EvidenceStateSlug } from "@/lib/states/evidence-copy";
@@ -41,6 +43,10 @@ export const FL_RECOVERY_FUND_NOT_DISPLAYED =
 
 export const FL_LICENSE_ONLY_SENTENCE =
   "This page is the license extract. It does not include a reviewed complaint history or a coverage filing. Those sources were not attached to this license number.";
+
+/** No confirmed Sunbiz match. Distinct from a source that was not checked. */
+export const FL_SUNBIZ_NO_CONFIRMED_MATCH =
+  "No confirmed matching Sunbiz record. A high-confidence name and location match was not made. That is not proof the firm has no company filing. Entity links are not invented.";
 
 export const WA_BOND_INSURANCE_OMISSION =
   "The L&I general license file used for this page does not include bond or insurance filings. Confirm both on the official L&I verify site.";

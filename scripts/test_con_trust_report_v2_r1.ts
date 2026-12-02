@@ -5,15 +5,29 @@ import { displayStatusLabel } from "../lib/contractors/format";
 import {
   authoritativeLicenseStatus,
   FL_DISCIPLINE_NOT_DISPLAYED,
+  FL_INSURANCE_NOT_CHECKED,
   FL_LICENSE_ONLY_SENTENCE,
+  FL_SUNBIZ_NO_CONFIRMED_MATCH,
   FL_WC_NOT_CHECKED,
   STATUS_UNVERIFIED,
   WA_BOND_INSURANCE_OMISSION,
 } from "../lib/contractors/license-status";
+import {
+  expirationCalendarState,
+  presentLicenseStatus,
+} from "../lib/contractors/license-status-presentation";
 import { buildSourceRegister, shouldOmitFloridaDisciplineModule } from "../lib/contractors/source-register";
+import { buildConsumerMeaning, buildEvidencePillars } from "../lib/contractors/trust-report";
+import { buildShareSummary } from "../lib/contractors/share-summary";
 import type { ContractorDetail, LicenseDetail } from "../lib/contractors/types";
 import { profileIndexRobots } from "../lib/contractors/profile-enrichment";
 import { trustReportCopy, trustReportJsonLd, trustReportMetadata } from "../lib/seo/trust-report-seo";
+
+const DBPR_VERIFY = "https://www2.myfloridalicense.com/construction-industry/";
+const EXTRACT_AT = "2026-08-10T22:49:58.584081+00:00";
+const AFTER_EXPIRATION = new Date("2026-12-02T15:00:00.000Z");
+const ON_EXPIRATION = new Date("2026-08-31T23:59:59.000Z");
+const NEXT_EXPIRATION_DAY = new Date("2026-09-01T00:00:00.000Z");
 
 function license(partial: Partial<LicenseDetail> & Pick<LicenseDetail, "sourceSystem" | "externalKey">): LicenseDetail {
   return {
@@ -256,4 +270,307 @@ test("Florida empty discipline module is omitted and publication gates stay clos
   assert.equal(JSON.stringify(jsonLd).includes("ratingValue"), false);
   assert.match(String(jsonLd.name), /Current/);
   assert.match(String(jsonLd.description), /Current/);
+});
+
+test("DBPR Current beside a passed expiration stays historical and is not presented as current", () => {
+  const official = authoritativeLicenseStatus({
+    sourceSystem: "fl_dbpr",
+    primaryStatus: "C",
+    secondaryStatus: "A",
+    statusNormalized: "current",
+  });
+  assert.equal(official.word, "Current");
+
+  const snapshot = presentLicenseStatus({
+    sourceSystem: "fl_dbpr",
+    primaryStatus: "C",
+    secondaryStatus: "A",
+    statusNormalized: "current",
+    expirationDate: "2026-08-31",
+    lastVerifiedAt: EXTRACT_AT,
+    now: AFTER_EXPIRATION,
+    verifyUrl: DBPR_VERIFY,
+    slug: "fl",
+  });
+  assert.equal(snapshot.word, "Current");
+  assert.equal(snapshot.expirationState, "passed");
+  assert.equal(snapshot.withholdPresentCurrent, true);
+  assert.equal(snapshot.sourceDateLabel, "Aug 10, 2026");
+  assert.equal(snapshot.displayPhrase, "recorded Current");
+  assert.notEqual(snapshot.badgeStatus, "Current");
+  assert.match(snapshot.attribution, /recorded Current in the Florida DBPR extract, verified Aug 10, 2026/);
+  assert.match(snapshot.renewalNote || "", /The recorded expiration of Aug 31, 2026 has passed/);
+  assert.match(snapshot.renewalNote || "", /Current renewal status requires official verification/);
+  assert.match(snapshot.renewalNote || "", new RegExp(DBPR_VERIFY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  const rendered = `${snapshot.displayPhrase} ${snapshot.attribution} ${snapshot.renewalNote}`;
+  assert.doesNotMatch(rendered, /\bExpired\b|\bInactive\b|\bunlicensed\b|\bnoncompliant\b/i);
+  assert.doesNotMatch(rendered, /Dec 2, 2026|December 2, 2026|2026-12-02/);
+
+  const contractor = profile({
+    slug: "cgc1528314-nufold-inc",
+    displayName: "Nufold Inc",
+    legalName: "NUFOLD INCORPORATED",
+    dbaName: "Alex Qualifier",
+    homeState: "FL",
+    licenses: [license({
+      sourceSystem: "fl_dbpr",
+      externalKey: "CGC1528314",
+      primaryStatus: "C",
+      secondaryStatus: "A",
+      statusNormalized: "current",
+      expirationDate: "2026-08-31",
+      lastVerifiedAt: EXTRACT_AT,
+    })],
+  });
+  const copy = trustReportCopy(contractor, { now: AFTER_EXPIRATION });
+  assert.equal(copy.statusWord, "Current");
+  assert.match(copy.title, /^Nufold Inc —/);
+  assert.match(copy.title, /CGC1528314 — recorded Current$/);
+  assert.doesNotMatch(copy.title, /NUFOLD INCORPORATED|Alex Qualifier/);
+  assert.match(copy.description, /for Nufold Inc/);
+  assert.match(copy.description, /recorded Current in the Florida DBPR extract, verified Aug 10, 2026/);
+  assert.match(copy.description, /has passed/);
+  assert.match(copy.description, new RegExp(DBPR_VERIFY.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.doesNotMatch(copy.description, /\bis Current\b|\bExpired\b|\bunlicensed\b|\bnoncompliant\b/i);
+  assert.doesNotMatch(copy.description, /Dec 2, 2026|2026-12-02/);
+  const metadata = trustReportMetadata(contractor);
+  assert.deepEqual(metadata.robots, { index: true, follow: true });
+  assert.match(String((metadata.alternates as { canonical: string }).canonical), /cgc1528314-nufold-inc/);
+  const jsonLd = trustReportJsonLd(contractor, "/contractors/cgc1528314-nufold-inc");
+  assert.equal((jsonLd.mainEntity as { name: string }).name, "Nufold Inc");
+  assert.equal((jsonLd.mainEntity as { legalName: string }).legalName, "NUFOLD INCORPORATED");
+  assert.equal(JSON.stringify(jsonLd).includes("AggregateRating"), false);
+  const meaning = buildConsumerMeaning(contractor).find((point) => point.label === "License status");
+  assert.match(meaning?.text || "", /recorded Current/);
+  assert.match(meaning?.text || "", /has passed/);
+  assert.equal(meaning?.tone, "warn");
+  assert.doesNotMatch(meaning?.text || "", /\bis Current\b/);
+  const pillar = buildEvidencePillars(contractor).find((item) => item.id === "license");
+  assert.equal(pillar?.statusLine, "recorded Current");
+  assert.equal(pillar?.tone, "warn");
+  assert.match(pillar?.detail || "", /CGC1528314/);
+  const register = buildSourceRegister(contractor);
+  const registerText = [...register.shown, ...register.notCheckedOrNotDisplayed, ...register.noConfirmedMatch].join("\n");
+  assert.match(registerText, /CGC1528314 · recorded Current/);
+  assert.match(registerText, /has passed/);
+  assert.ok(register.notCheckedOrNotDisplayed.includes(FL_WC_NOT_CHECKED));
+  assert.ok(register.notCheckedOrNotDisplayed.includes(FL_INSURANCE_NOT_CHECKED));
+  assert.ok(register.notCheckedOrNotDisplayed.includes(FL_DISCIPLINE_NOT_DISPLAYED));
+  assert.ok(register.noConfirmedMatch.includes(FL_SUNBIZ_NO_CONFIRMED_MATCH));
+  assert.equal(register.notCheckedOrNotDisplayed.includes(FL_SUNBIZ_NO_CONFIRMED_MATCH), false);
+  const share = buildShareSummary(contractor);
+  assert.equal(share.licenseStatus, "recorded Current");
+  assert.match(share.rows.find((row) => row.id === "status")?.detail || "", /has passed/);
+  assert.equal(share.displayName, "Nufold Inc");
+});
+
+test("expiration boundary, future, missing, and invalid dates do not invent a passed or current outcome", () => {
+  const base = {
+    sourceSystem: "fl_dbpr",
+    primaryStatus: "C",
+    secondaryStatus: "A",
+    statusNormalized: "current",
+    lastVerifiedAt: EXTRACT_AT,
+    verifyUrl: DBPR_VERIFY,
+    slug: "fl" as const,
+  };
+  const boundary = presentLicenseStatus({ ...base, expirationDate: "2026-08-31", now: ON_EXPIRATION });
+  assert.equal(boundary.expirationState, "boundary");
+  assert.equal(boundary.withholdPresentCurrent, false);
+  assert.equal(boundary.titleStatus, "Current");
+  assert.equal(boundary.renewalNote, null);
+  const nextDay = presentLicenseStatus({ ...base, expirationDate: "2026-08-31", now: NEXT_EXPIRATION_DAY });
+  assert.equal(nextDay.expirationState, "passed");
+  assert.equal(expirationCalendarState("2026-08-31", NEXT_EXPIRATION_DAY), "passed");
+  const future = presentLicenseStatus({ ...base, expirationDate: "2099-12-31", now: AFTER_EXPIRATION });
+  assert.equal(future.expirationState, "future");
+  assert.equal(future.withholdPresentCurrent, false);
+  assert.equal(future.displayPhrase, "Current");
+  const missing = presentLicenseStatus({ ...base, expirationDate: null, now: AFTER_EXPIRATION });
+  assert.equal(missing.expirationState, "missing");
+  assert.equal(missing.withholdPresentCurrent, false);
+  assert.equal(missing.renewalNote, null);
+  const blank = presentLicenseStatus({ ...base, expirationDate: "  ", now: AFTER_EXPIRATION });
+  assert.equal(blank.expirationState, "missing");
+  const invalid = presentLicenseStatus({ ...base, expirationDate: "2026-02-31", now: AFTER_EXPIRATION });
+  assert.equal(invalid.expirationState, "invalid");
+  assert.equal(invalid.withholdPresentCurrent, false);
+  assert.equal(invalid.renewalNote, null);
+  assert.match(invalid.invalidNote || "", /not a usable date/);
+  const garbage = presentLicenseStatus({ ...base, expirationDate: "not-a-date", now: AFTER_EXPIRATION });
+  assert.equal(garbage.expirationState, "invalid");
+  const futureCopy = trustReportCopy(profile({
+    homeState: "FL",
+    licenses: [license({
+      sourceSystem: "fl_dbpr",
+      externalKey: "CGC0000099",
+      expirationDate: "2099-12-31",
+      lastVerifiedAt: EXTRACT_AT,
+    })],
+  }), { now: AFTER_EXPIRATION });
+  assert.match(futureCopy.title, /CGC0000099 — Current$/);
+  assert.match(futureCopy.description, /Current in the Florida DBPR extract, verified Aug 10, 2026/);
+  assert.doesNotMatch(futureCopy.description, /has passed/);
+  const undated = presentLicenseStatus({
+    ...base,
+    expirationDate: "2026-08-31",
+    lastVerifiedAt: null,
+    now: AFTER_EXPIRATION,
+  });
+  assert.equal(undated.sourceDateLabel, null);
+  assert.match(undated.attribution, /verification date is not in the extract/);
+  assert.doesNotMatch(undated.attribution, /verified Aug|Dec 2, 2026|2026-12-02/);
+});
+
+test("inactive, revoked, and suspended stay distinct when the expiration has passed", () => {
+  const inactive = presentLicenseStatus({
+    sourceSystem: "fl_dbpr",
+    primaryStatus: "C",
+    secondaryStatus: "I",
+    statusNormalized: "inactive",
+    expirationDate: "2026-08-31",
+    lastVerifiedAt: EXTRACT_AT,
+    now: AFTER_EXPIRATION,
+    verifyUrl: DBPR_VERIFY,
+    slug: "fl",
+  });
+  assert.equal(inactive.word, "Current, Inactive");
+  assert.equal(inactive.withholdPresentCurrent, false);
+  assert.equal(inactive.displayPhrase, "Current, Inactive");
+  assert.match(inactive.renewalNote || "", /has passed/);
+  assert.doesNotMatch(inactive.displayPhrase, /\bExpired\b/);
+
+  const suspended = presentLicenseStatus({
+    sourceSystem: "fl_dbpr",
+    primaryStatus: "S",
+    secondaryStatus: null,
+    statusNormalized: "other",
+    expirationDate: "2026-01-15",
+    lastVerifiedAt: null,
+    now: AFTER_EXPIRATION,
+    verifyUrl: DBPR_VERIFY,
+    slug: "fl",
+  });
+  assert.equal(suspended.word, "Suspended");
+  assert.equal(suspended.displayPhrase, "Suspended");
+  assert.match(suspended.attribution, /verification date is not in the extract/);
+  assert.match(suspended.renewalNote || "", /Jan 15, 2026 has passed/);
+  assert.doesNotMatch(`${suspended.displayPhrase} ${suspended.renewalNote}`, /\bExpired\b|\bunlicensed\b/);
+
+  const revoked = profile({
+    slug: "az-revoked-dated",
+    displayName: "Sample ROC License",
+    legalName: "Sample ROC License",
+    homeState: "AZ",
+    licenses: [license({
+      sourceSystem: "az_roc",
+      externalKey: "AZ-ROC:354129",
+      occupationCode: "CR-11",
+      primaryStatus: "Revoked",
+      secondaryStatus: "From ROC disciplinary actions list · Revoked.",
+      statusNormalized: "inactive",
+      expirationDate: "2026-01-01",
+      lastVerifiedAt: EXTRACT_AT,
+      state: "AZ",
+    })],
+  });
+  const copy = trustReportCopy(revoked, { now: AFTER_EXPIRATION });
+  assert.equal(copy.statusWord, "Revoked");
+  assert.match(copy.title, /AZ-ROC:354129 — Revoked$/);
+  assert.match(copy.description, /Revoked in the Arizona ROC license record extract, verified Aug 10, 2026/);
+  assert.match(copy.description, /has passed/);
+  assert.doesNotMatch(copy.description, /\bInactive\b|\bExpired\b|current active posting list/);
+});
+
+test("multiple licenses keep separate historical status phrases", () => {
+  const shared = {
+    sourceSystem: "fl_dbpr",
+    lastVerifiedAt: EXTRACT_AT,
+    now: AFTER_EXPIRATION,
+    verifyUrl: DBPR_VERIFY,
+    slug: "fl" as const,
+  };
+  const current = presentLicenseStatus({
+    ...shared,
+    primaryStatus: "C",
+    secondaryStatus: "A",
+    statusNormalized: "current",
+    expirationDate: "2099-01-01",
+  });
+  const passed = presentLicenseStatus({
+    ...shared,
+    primaryStatus: "C",
+    secondaryStatus: "A",
+    statusNormalized: "current",
+    expirationDate: "2026-08-31",
+  });
+  assert.equal(current.displayPhrase, "Current");
+  assert.equal(passed.displayPhrase, "recorded Current");
+  assert.notEqual(current.renewalNote, passed.renewalNote);
+});
+
+test("title leads with the H1 name and an individual license is not given a business name", () => {
+  const individual = profile({
+    slug: "cfc1434733-hiple-samuel-austin",
+    displayName: "Samuel Austin Hiple",
+    legalName: null,
+    dbaName: null,
+    homeState: "FL",
+    licenses: [license({
+      sourceSystem: "fl_dbpr",
+      externalKey: "CFC1434733",
+      occupationCode: "CFC",
+      primaryStatus: "C",
+      secondaryStatus: "A",
+      statusNormalized: "current",
+      expirationDate: "2099-06-30",
+    })],
+  });
+  const copy = trustReportCopy(individual, { now: AFTER_EXPIRATION });
+  assert.match(copy.title, /^Samuel Austin Hiple —/);
+  assert.match(copy.title, /CFC1434733 — Current$/);
+  assert.match(copy.description, /for Samuel Austin Hiple/);
+  assert.doesNotMatch(copy.title, /Inc|LLC|Corporation/i);
+  const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
+  assert.match(page, /Legal \/ linked name/);
+  assert.match(page, /Principal \/ DBA field/);
+  assert.match(page, /profileIndexRobots\(enrichment\.enriched\)/);
+  assert.match(page, /<h1[^>]*>\s*\{contractor\.displayName\}/);
+});
+
+test("presentation changes do not alter indexing, sitemap, or publication guards", () => {
+  const presentation = readFileSync("lib/contractors/license-status-presentation.ts", "utf8");
+  assert.doesNotMatch(presentation, /profileIndexRobots|sitemap|DATABASE_URL|from \"@\/lib\/db\"|from \"@\/lib\/contractors\/queries\"/);
+  const sitemap = readFileSync("lib/seo/sitemap-data.ts", "utf8");
+  assert.match(sitemap, /PUBLISHED_SITEMAP_CHILD_IDS: readonly number\[\] = \[0\]/);
+  const enrichment = readFileSync("lib/contractors/profile-enrichment.ts", "utf8");
+  assert.match(enrichment, /export function profileIndexRobots/);
+  assert.match(enrichment, /PUBLIC_REGULATORY_SQL/);
+  const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
+  assert.doesNotMatch(page, /canonical:\s*[^\n]*slug allowlist/i);
+  const withEntity = buildSourceRegister(profile({
+    homeState: "FL",
+    licenses: [license({ sourceSystem: "fl_dbpr", externalKey: "CGC0000001" })],
+    entities: [{
+      id: "ent-1",
+      externalKey: "L0000001",
+      legalName: "Harborline Residential LLC",
+      status: "Active",
+      entityType: null,
+      formationDate: null,
+      principalAddress: null,
+      city: "Tampa",
+      state: "FL",
+      postalCode: null,
+      registeredAgentName: null,
+      officers: [],
+      matchMethod: "exact_name_zip5",
+      matchConfidence: 0.99,
+      lastVerifiedAt: EXTRACT_AT,
+      sourceSystem: "fl_sunbiz",
+    }],
+  }));
+  assert.deepEqual(withEntity.noConfirmedMatch, []);
+  assert.match(withEntity.shown.join("\n"), /Florida Sunbiz · Harborline Residential LLC/);
+  assert.ok(withEntity.notCheckedOrNotDisplayed.includes(FL_WC_NOT_CHECKED));
 });

@@ -44,7 +44,7 @@ import {
 } from "@/lib/network/journey-handoff";
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { displayStatusLabel, formatDateTime, statusLabel } from "@/lib/contractors/format";
-import { authoritativeLicenseStatus } from "@/lib/contractors/license-status";
+import { presentLicenseStatus } from "@/lib/contractors/license-status-presentation";
 import { getOccupationInfo } from "@/lib/contractors/occupations";
 import { occupationLabel } from "@/lib/states/config";
 import { getContractorBySlug } from "@/lib/contractors/queries";
@@ -197,12 +197,17 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   const verifyHref =
     stateSlug === "fl" ? "/verify" : `/verify?state=${stateSlug}`;
   const primary = contractor.licenses[0];
+  const officialHref = officialBoardVerifyUrl(contractor);
   const statusPresentation = primary
-    ? authoritativeLicenseStatus({
+    ? presentLicenseStatus({
         sourceSystem: primary.sourceSystem,
         primaryStatus: primary.primaryStatus,
         secondaryStatus: primary.secondaryStatus,
         statusNormalized: primary.statusNormalized,
+        expirationDate: primary.expirationDate,
+        lastVerifiedAt: primary.lastVerifiedAt,
+        verifyUrl: officialHref,
+        slug: stateSlug,
       })
     : null;
   const entity = contractor.entities[0];
@@ -229,7 +234,6 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   const orTypeLabel = isOr && primary ? orCcbDisplayLabel(primary.occupationCode) : null;
   const caClassLabel = isCa && primary ? caClassPlainLabel(primary.occupationCode) : null;
   const azClassLabel = isAz && primary ? azClassPlainLabel(primary.occupationCode) : null;
-  const officialHref = officialBoardVerifyUrl(contractor);
   const officialLabel = officialBoardVerifyLabel(contractor);
   const correctionHref = `/corrections?slug=${encodeURIComponent(contractor.slug)}${
     primary?.externalKey ? `&license=${encodeURIComponent(primary.externalKey)}` : ""
@@ -421,12 +425,22 @@ export default async function ContractorPage({ params, searchParams }: Props) {
         </h1>
         {primary && statusPresentation ? (
           <p className="mt-2 text-sm font-medium leading-snug text-[var(--navy)] sm:text-[15px]">
-            {occupationLabel(primary.occupationCode)} {primary.externalKey} — {statusPresentation.word}
+            {occupationLabel(primary.occupationCode)} {primary.externalKey} — {statusPresentation.displayPhrase}
             {statusPresentation.codeLabel ? (
               <span className="mt-1 block text-xs font-normal text-[var(--muted)]">
                 {statusPresentation.codeLabel}
               </span>
             ) : null}
+          </p>
+        ) : null}
+        {statusPresentation?.renewalNote ? (
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+            {statusPresentation.renewalNote}
+          </p>
+        ) : null}
+        {statusPresentation?.invalidNote ? (
+          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[var(--muted)]">
+            {statusPresentation.invalidNote}
           </p>
         ) : null}
         {txTradeLabel ? (
@@ -468,9 +482,9 @@ export default async function ContractorPage({ params, searchParams }: Props) {
                 ? "Oregon CCB Active Licenses extract: type, status, location, and published bond/insurance fields. Confirm on the official CCB search before hiring."
                 : isAz
                   ? statusPresentation &&
-                    statusPresentation.word !== "Current" &&
-                    statusPresentation.word !== "Active"
-                    ? `Arizona ROC license record: class, category, and status ${statusPresentation.word}. This page does not describe that record as the current active posting list. Confirm on the official ROC contractor search before hiring.`
+                    (statusPresentation.withholdPresentCurrent ||
+                      (statusPresentation.word !== "Current" && statusPresentation.word !== "Active"))
+                    ? `Arizona ROC license record: class, category, and status ${statusPresentation.displayPhrase}. This page does not describe that record as the current active posting list. Confirm on the official ROC contractor search before hiring.`
                     : "Arizona ROC current active posting list: class, category, status, and location when published. Confirm on the official ROC contractor search before hiring."
                   : isWa
                     ? "Washington L&I contractor extract: status, trade class when published, and location. Confirm on official L&I Verify before hiring."
@@ -487,9 +501,9 @@ export default async function ContractorPage({ params, searchParams }: Props) {
           ) : null}
           {primary ? (
             <StatusBadge
-              status={statusPresentation?.word || primary.statusNormalized}
+              status={statusPresentation?.badgeStatus || primary.statusNormalized}
               label={`${isNj ? "Registration" : "License"}: ${
-                statusPresentation?.word ||
+                statusPresentation?.displayPhrase ||
                 displayStatusLabel(primary.statusNormalized, primary.primaryStatus, primary.sourceSystem, primary.secondaryStatus)
               }`}
             />
@@ -640,7 +654,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
         {/* Full dossier below the fold */}
         <WhatWeChecked contractor={contractor} oshaDisplayed={Boolean(oshaRecords && oshaRecords.length > 0)} />
 
-        <LicensesSection licenses={contractor.licenses} />
+        <LicensesSection licenses={contractor.licenses} verifyUrl={officialHref} stateSlug={stateSlug} />
 
         {oshaRecords && oshaRecords.length > 0 ? (
           <OshaSafetyRecord records={oshaRecords} correctionHref={correctionHref} contractorId={contractor.id} detailEnabled={isOshaDetailEnabled()} />

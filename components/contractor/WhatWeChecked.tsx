@@ -32,6 +32,18 @@ export function WhatWeChecked({
       {register.licenseOnlySentence ? (
         <p className="mt-3 text-sm leading-relaxed text-[var(--text)]">{register.licenseOnlySentence}</p>
       ) : null}
+      {register.noConfirmedMatch.length > 0 ? (
+        <div className="mt-3">
+          <p className="text-xs font-semibold uppercase tracking-wider text-[var(--navy)]">
+            No confirmed matching records
+          </p>
+          <ul className="mt-2 space-y-1 text-sm text-[var(--muted)]">
+            {register.noConfirmedMatch.map((line) => (
+              <li key={line}>· {line}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div className="mt-3 grid gap-4 text-sm sm:grid-cols-2">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-emerald-800">

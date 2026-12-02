@@ -4,9 +4,10 @@
  * Missing sources are named as not checked or not displayed. They are not "none".
  */
 
-import type { ContractorDetail } from "@/lib/contractors/types";
-import { authoritativeLicenseStatus, FL_BOND_NOT_CHECKED, FL_COUNTY_NOT_CHECKED, FL_DISCIPLINE_NOT_DISPLAYED, FL_INSURANCE_NOT_CHECKED, FL_LICENSE_ONLY_SENTENCE, FL_OSHA_NOT_DISPLAYED, FL_RECOVERY_FUND_NOT_DISPLAYED, FL_WC_NOT_CHECKED, profileSourcePhrase, WA_BOND_INSURANCE_OMISSION } from "@/lib/contractors/license-status";
-import { formatDate } from "@/lib/contractors/format";
+import type { ContractorDetail, LicenseDetail } from "@/lib/contractors/types";
+import { FL_BOND_NOT_CHECKED, FL_COUNTY_NOT_CHECKED, FL_DISCIPLINE_NOT_DISPLAYED, FL_INSURANCE_NOT_CHECKED, FL_LICENSE_ONLY_SENTENCE, FL_OSHA_NOT_DISPLAYED, FL_RECOVERY_FUND_NOT_DISPLAYED, FL_SUNBIZ_NO_CONFIRMED_MATCH, FL_WC_NOT_CHECKED, profileSourcePhrase, WA_BOND_INSURANCE_OMISSION } from "@/lib/contractors/license-status";
+import { presentLicenseStatus, type PresentLicenseStatus } from "@/lib/contractors/license-status-presentation";
+import { officialBoardVerifyUrl } from "@/lib/contractors/trust-report";
 import {
   checkedItems,
   evidenceSlugForContractor,
@@ -16,10 +17,34 @@ import {
 export type SourceRegister = {
   shown: string[];
   notCheckedOrNotDisplayed: string[];
+  /** Confirmed absence of a matching record. Not the same as a source that was not checked. */
+  noConfirmedMatch: string[];
   licenseOnlySentence: string | null;
   /** True when the lists describe this profile, not a statewide checklist. */
   profileSpecific: boolean;
 };
+
+function licensePresentation(contractor: ContractorDetail, lic: LicenseDetail): PresentLicenseStatus {
+  return presentLicenseStatus({
+    sourceSystem: lic.sourceSystem,
+    primaryStatus: lic.primaryStatus,
+    secondaryStatus: lic.secondaryStatus,
+    statusNormalized: lic.statusNormalized,
+    expirationDate: lic.expirationDate,
+    lastVerifiedAt: lic.lastVerifiedAt,
+    verifyUrl: officialBoardVerifyUrl(contractor),
+    slug: evidenceSlugForContractor(contractor),
+  });
+}
+
+function shownLicenseLine(prefix: string, lic: LicenseDetail, status: PresentLicenseStatus): string[] {
+  const verified = status.sourceDateLabel ? `, verified ${status.sourceDateLabel}` : "";
+  const lines = [`${prefix} · ${lic.externalKey} · ${status.displayPhrase}${verified}`];
+  if (status.codeLabel) lines.push(status.codeLabel);
+  if (status.renewalNote) lines.push(status.renewalNote);
+  if (status.invalidNote) lines.push(status.invalidNote);
+  return lines;
+}
 
 export function shouldOmitFloridaDisciplineModule(
   slug: string | null | undefined,
@@ -37,23 +62,18 @@ export function buildSourceRegister(
   const ent = contractor.entities[0];
   const oshaDisplayed = options?.oshaDisplayed === true;
   const publicDiscipline = contractor.discipline.length;
-  const status = lic
-    ? authoritativeLicenseStatus({
-        sourceSystem: lic.sourceSystem,
-        primaryStatus: lic.primaryStatus,
-        secondaryStatus: lic.secondaryStatus,
-        statusNormalized: lic.statusNormalized,
-      })
-    : null;
+  const status = lic ? licensePresentation(contractor, lic) : null;
 
   if (slug === "fl") {
     const shown: string[] = [];
     if (lic && status) {
-      const verified = lic.lastVerifiedAt ? `, verified ${formatDate(lic.lastVerifiedAt)}` : "";
       shown.push(
-        `Florida DBPR construction license extract · ${lic.externalKey} · ${status.word}${verified}`,
+        ...shownLicenseLine(
+          "Florida DBPR construction license extract",
+          lic,
+          status,
+        ),
       );
-      if (status.codeLabel) shown.push(status.codeLabel);
     }
     if (ent) {
       shown.push(
@@ -82,6 +102,7 @@ export function buildSourceRegister(
     return {
       shown,
       notCheckedOrNotDisplayed,
+      noConfirmedMatch: ent ? [] : [FL_SUNBIZ_NO_CONFIRMED_MATCH],
       licenseOnlySentence: contractor.isThinProfile ? FL_LICENSE_ONLY_SENTENCE : null,
       profileSpecific: true,
     };
@@ -90,10 +111,7 @@ export function buildSourceRegister(
   if (slug === "wa") {
     const shown: string[] = [];
     if (lic && status) {
-      const verified = lic.lastVerifiedAt ? `, verified ${formatDate(lic.lastVerifiedAt)}` : "";
-      shown.push(
-        `${profileSourcePhrase("wa", status.word)} · ${lic.externalKey} · ${status.word}${verified}`,
-      );
+      shown.push(...shownLicenseLine(profileSourcePhrase("wa", status.word), lic, status));
     }
     return {
       shown,
@@ -102,6 +120,7 @@ export function buildSourceRegister(
         "Workers' compensation coverage was not checked.",
         "Complaints are not in this general license file and are not displayed on this page.",
       ],
+      noConfirmedMatch: [],
       licenseOnlySentence: null,
       profileSpecific: true,
     };
@@ -110,10 +129,7 @@ export function buildSourceRegister(
   if (slug === "az") {
     const shown: string[] = [];
     if (lic && status) {
-      const verified = lic.lastVerifiedAt ? `, verified ${formatDate(lic.lastVerifiedAt)}` : "";
-      shown.push(
-        `${profileSourcePhrase("az", status.word)} · ${lic.externalKey} · ${status.word}${verified}`,
-      );
+      shown.push(...shownLicenseLine(profileSourcePhrase("az", status.word), lic, status));
     }
     if (publicDiscipline > 0) {
       shown.push("Arizona ROC disciplinary rows displayed on this page.");
@@ -127,12 +143,13 @@ export function buildSourceRegister(
         "ROC disciplinary actions are not displayed as a clear record. Absence on this page is not a certificate of clean history.",
       );
     }
-    return { shown, notCheckedOrNotDisplayed, licenseOnlySentence: null, profileSpecific: true };
+    return { shown, notCheckedOrNotDisplayed, noConfirmedMatch: [], licenseOnlySentence: null, profileSpecific: true };
   }
 
   return {
     shown: checkedItems(slug),
     notCheckedOrNotDisplayed: notCheckedItems(slug),
+    noConfirmedMatch: [],
     licenseOnlySentence: null,
     profileSpecific: false,
   };

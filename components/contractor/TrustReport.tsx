@@ -6,7 +6,8 @@ import {
   matchMethodLabel,
   statusLabel,
 } from "@/lib/contractors/format";
-import { authoritativeLicenseStatus, FL_DISCIPLINE_NOT_DISPLAYED } from "@/lib/contractors/license-status";
+import { FL_SUNBIZ_NO_CONFIRMED_MATCH, WA_BOND_INSURANCE_OMISSION } from "@/lib/contractors/license-status";
+import { presentLicenseStatus } from "@/lib/contractors/license-status-presentation";
 import { shouldOmitFloridaDisciplineModule } from "@/lib/contractors/source-register";
 import { getOccupationInfo } from "@/lib/contractors/occupations";
 import {
@@ -317,7 +318,15 @@ export function DiscrepanciesSection({ contractor }: { contractor: ContractorDet
   );
 }
 
-export function LicensesSection({ licenses }: { licenses: ContractorDetail["licenses"] }) {
+export function LicensesSection({
+  licenses,
+  verifyUrl = null,
+  stateSlug = null,
+}: {
+  licenses: ContractorDetail["licenses"];
+  verifyUrl?: string | null;
+  stateSlug?: EvidenceStateSlug | null;
+}) {
   if (licenses.length === 0) {
     return (
       <section
@@ -381,11 +390,15 @@ export function LicensesSection({ licenses }: { licenses: ContractorDetail["lice
                       : isMs
                         ? msSbcDisplayLabel(lic.occupationCode)
               : occ.label;
-          const licenseStatus = authoritativeLicenseStatus({
+          const licenseStatus = presentLicenseStatus({
             sourceSystem: lic.sourceSystem,
             primaryStatus: lic.primaryStatus,
             secondaryStatus: lic.secondaryStatus,
             statusNormalized: lic.statusNormalized,
+            expirationDate: lic.expirationDate,
+            lastVerifiedAt: lic.lastVerifiedAt,
+            verifyUrl,
+            slug: stateSlug,
           });
           const officialSuffix = isTx ? txTradeOfficialSuffix(lic.occupationCode) : null;
           return (
@@ -404,8 +417,8 @@ export function LicensesSection({ licenses }: { licenses: ContractorDetail["lice
                     </span>
                   ) : null}
                   <StatusBadge
-                    status={licenseStatus.word}
-                    label={`${isNj ? "Registration" : "License"}: ${licenseStatus.word}`}
+                    status={licenseStatus.badgeStatus}
+                    label={`${isNj ? "Registration" : "License"}: ${licenseStatus.displayPhrase}`}
                   />
                 </div>
               </div>
@@ -414,6 +427,12 @@ export function LicensesSection({ licenses }: { licenses: ContractorDetail["lice
               </p>
               {licenseStatus.codeLabel ? (
                 <p className="mt-1 text-xs text-[var(--muted)]">{licenseStatus.codeLabel}</p>
+              ) : null}
+              {licenseStatus.renewalNote ? (
+                <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{licenseStatus.renewalNote}</p>
+              ) : null}
+              {licenseStatus.invalidNote ? (
+                <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">{licenseStatus.invalidNote}</p>
               ) : null}
               {isTx ? (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -762,8 +781,9 @@ export function EntitySection({
           Business / entity signals ({state.entityRegistryLabel.split("(")[0].trim()})
         </h2>
         <p className="mt-3 text-sm leading-relaxed text-[var(--muted)]">
-          No high-confidence entity link for this contractor yet. We only link exact name/geo
-          matches — we do not invent entity links.
+          {state.slug === "fl"
+            ? FL_SUNBIZ_NO_CONFIRMED_MATCH
+            : "No high-confidence entity link for this contractor yet. We only link exact name/geo matches — we do not invent entity links."}
         </p>
       </section>
     );
@@ -1142,8 +1162,7 @@ export function SourcesFooter({
           <li>
             <span className="font-medium text-[var(--text)]">Coverage note</span>
             <br />
-            Washington L&I contractor license extract. No bond or insurance fields in this feed.
-            Confirm current status on the official L&I verify site.
+            {WA_BOND_INSURANCE_OMISSION}
           </li>
         ) : isAz ? (
           <li>
@@ -1211,20 +1230,20 @@ export function SourcesFooter({
               <span className="text-xs">
                 {ent
                   ? `Linked at high confidence · in our data ${formatDateTime(ent.lastVerifiedAt)}`
-                  : "No high-confidence link on this profile (exact name/geo required)"}
+                  : "No confirmed matching record. The limitation is in the official source register."}
               </span>
             </li>
-            <li>
-              <span className="font-medium text-[var(--text)]">Discipline</span>
-              <br />
-              {contractor.discipline.length > 0
-                ? `Florida board discipline rows displayed on this page${
-                    contractor.discipline[0]?.lastVerifiedAt
-                      ? ` · latest row in our data ${formatDateTime(contractor.discipline[0].lastVerifiedAt)}`
-                      : ""
-                  }`
-                : FL_DISCIPLINE_NOT_DISPLAYED}
-            </li>
+            {contractor.discipline.length > 0 ? (
+              <li>
+                <span className="font-medium text-[var(--text)]">Discipline</span>
+                <br />
+                {`Florida board discipline rows displayed on this page${
+                  contractor.discipline[0]?.lastVerifiedAt
+                    ? ` · latest row in our data ${formatDateTime(contractor.discipline[0].lastVerifiedAt)}`
+                    : ""
+                }`}
+              </li>
+            ) : null}
           </>
         ) : null}
       </ul>

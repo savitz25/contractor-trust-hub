@@ -1,10 +1,7 @@
 import type { Metadata } from "next";
 import { displayCounty } from "@/lib/contractors/county-display";
-import { formatDate } from "@/lib/contractors/format";
-import {
-  authoritativeLicenseStatus,
-  profileSourcePhrase,
-} from "@/lib/contractors/license-status";
+import { presentLicenseStatus } from "@/lib/contractors/license-status-presentation";
+import { officialBoardVerifyUrl } from "@/lib/contractors/trust-report";
 import type { ContractorDetail } from "@/lib/contractors/types";
 import { occupationLabel } from "@/lib/states/config";
 import {
@@ -27,11 +24,14 @@ export type TrustReportCopy = {
   statusWord: string | null;
 };
 
-/** Title and description share the visible status word. No discipline clause while rows are not described here. */
-export function trustReportCopy(c: ContractorDetail): TrustReportCopy {
+/** Title and description share the visible status phrase. statusWord remains the official board word. */
+export function trustReportCopy(
+  c: ContractorDetail,
+  options?: { now?: Date },
+): TrustReportCopy {
   const slug = evidenceSlugForContractor(c);
   const lic = c.licenses[0];
-  const pathName = c.legalName || c.displayName;
+  const pathName = c.displayName.trim() ? c.displayName : c.legalName || c.displayName;
 
   if (!lic) {
     const title = `${c.displayName} — ${trustReportTitleSuffix(slug)}`;
@@ -48,20 +48,24 @@ export function trustReportCopy(c: ContractorDetail): TrustReportCopy {
     };
   }
 
-  const presentation = authoritativeLicenseStatus({
+  const presentation = presentLicenseStatus({
     sourceSystem: lic.sourceSystem,
     primaryStatus: lic.primaryStatus,
     secondaryStatus: lic.secondaryStatus,
     statusNormalized: lic.statusNormalized,
+    expirationDate: lic.expirationDate,
+    lastVerifiedAt: lic.lastVerifiedAt,
+    verifyUrl: officialBoardVerifyUrl(c),
+    slug,
+    now: options?.now,
   });
   const className = occupationLabel(lic.occupationCode);
   const number = lic.externalKey || lic.licenseNumber || "";
   const cityName = lic.city || c.primaryCity;
   const city = cityName ? ` in ${cityName}` : "";
-  const source = profileSourcePhrase(slug, presentation.word);
-  const verified = lic.lastVerifiedAt ? `, verified ${formatDate(lic.lastVerifiedAt)}` : "";
-  const title = `${pathName} — ${className} ${number} — ${presentation.word}`;
-  const description = `${className} ${number} for ${pathName}${city}: ${presentation.word} in the ${source} extract${verified}. Not a ranking or a hire recommendation.`;
+  const extra = [presentation.renewalNote, presentation.invalidNote].filter(Boolean).join(" ");
+  const title = `${pathName} — ${className} ${number} — ${presentation.titleStatus}`;
+  const description = `${className} ${number} for ${pathName}${city}: ${presentation.attribution}.${extra ? ` ${extra}` : ""} Not a ranking or a hire recommendation.`;
 
   return {
     title,

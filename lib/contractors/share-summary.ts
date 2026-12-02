@@ -19,10 +19,11 @@ import { txTradePlainLabel } from "@/lib/states/tx-trades";
 import { profileLocationLine } from "./county-display";
 import { statusLabel } from "./format";
 import {
-  authoritativeLicenseStatus,
   FL_DISCIPLINE_NOT_DISPLAYED,
+  FL_SUNBIZ_NO_CONFIRMED_MATCH,
   profileSourcePhrase,
 } from "./license-status";
+import { presentLicenseStatus, type PresentLicenseStatus } from "./license-status-presentation";
 import { getOccupationInfo } from "./occupations";
 import {
   freshestVerifiedAt,
@@ -278,21 +279,29 @@ function meaningLines(
   const points: Array<{ id: string; label: string; text: string }> = [];
 
   if (lic) {
-    const st = authoritativeLicenseStatus({
+    const snapshot = presentLicenseStatus({
       sourceSystem: lic.sourceSystem,
       primaryStatus: lic.primaryStatus,
       secondaryStatus: lic.secondaryStatus,
       statusNormalized: lic.statusNormalized,
-    }).word;
+      expirationDate: lic.expirationDate,
+      lastVerifiedAt: lic.lastVerifiedAt,
+      verifyUrl: officialBoardVerifyUrl(contractor),
+      slug: opts.slug,
+    });
     const active =
-      (lic.statusNormalized || "").toLowerCase() === "active" ||
-      (lic.statusNormalized || "").toLowerCase() === "current";
+      !snapshot.withholdPresentCurrent &&
+      ((lic.statusNormalized || "").toLowerCase() === "active" ||
+        (lic.statusNormalized || "").toLowerCase() === "current");
+    const dateNote = [snapshot.renewalNote, snapshot.invalidNote].filter(Boolean).join(" ");
     points.push({
       id: "lic",
       label: "License status",
-      text: active
-        ? `${lic.externalKey} is ${st} in our ${opts.extract}. Re-check ${opts.board} the day you hire.`
-        : `${lic.externalKey} shows as ${st} in our ${opts.extract}. Confirm current status on ${opts.board} before relying on it.`,
+      text: snapshot.withholdPresentCurrent
+        ? `${lic.externalKey} was ${snapshot.attribution}. ${dateNote}`.replace(/\s+/g, " ").trim()
+        : active
+          ? `${lic.externalKey} is ${snapshot.word} in our ${opts.extract}. Re-check ${opts.board} the day you hire.${dateNote ? ` ${dateNote}` : ""}`
+          : `${lic.externalKey} shows as ${snapshot.displayPhrase} in our ${opts.extract}. Confirm current status on ${opts.board} before relying on it.${dateNote ? ` ${dateNote}` : ""}`,
     });
   } else {
     points.push({
@@ -343,7 +352,7 @@ function meaningLines(
       points.push({
         id: "entity",
         label: "Business filing",
-        text: "No high-confidence Sunbiz link. That is not proof the firm has no company filing.",
+        text: FL_SUNBIZ_NO_CONFIRMED_MATCH,
       });
     }
   }
@@ -364,21 +373,28 @@ export function buildShareSummary(contractor: ContractorDetail): ShareSummaryMod
 
   const showEntity =
     (board.slug != null && stateHasEntityLinking(board.slug)) || Boolean(ent);
-  const licenseStatus = lic
-    ? authoritativeLicenseStatus({
+  const licenseSnapshot: PresentLicenseStatus | null = lic
+    ? presentLicenseStatus({
         sourceSystem: lic.sourceSystem,
         primaryStatus: lic.primaryStatus,
         secondaryStatus: lic.secondaryStatus,
         statusNormalized: lic.statusNormalized,
-      }).word
+        expirationDate: lic.expirationDate,
+        lastVerifiedAt: lic.lastVerifiedAt,
+        verifyUrl: officialBoardVerifyUrl(contractor),
+        slug: board.slug,
+      })
     : null;
+  const licenseStatus = licenseSnapshot?.displayPhrase ?? null;
   const extractLabel = board.slug
     ? profileSourcePhrase(board.slug, licenseStatus || "")
     : board.extractLabel;
   const entityStatus = ent
     ? statusLabel(ent.status)
     : showEntity
-      ? "No high-confidence entity link in our extract"
+      ? board.isFl
+        ? FL_SUNBIZ_NO_CONFIRMED_MATCH
+        : "No high-confidence entity link in our extract"
       : null;
 
   const model: ShareSummaryModel = {
@@ -431,7 +447,13 @@ export function buildShareSummary(contractor: ContractorDetail): ShareSummaryMod
       id: "status",
       label: "Published status",
       value: model.licenseStatus,
-      detail: "As published in our board extract — confirm live on the official board.",
+      detail: [
+        "As published in our board extract — confirm live on the official board.",
+        licenseSnapshot?.renewalNote,
+        licenseSnapshot?.invalidNote,
+      ]
+        .filter(Boolean)
+        .join(" "),
     });
   }
   if (model.showEntity && model.entityStatus) {

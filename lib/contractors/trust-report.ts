@@ -7,7 +7,8 @@ import {
   type EvidenceStateSlug,
 } from "@/lib/states/evidence-copy";
 import { formatDate, matchMethodLabel, statusLabel } from "./format";
-import { authoritativeLicenseStatus, FL_DISCIPLINE_NOT_DISPLAYED, profileSourcePhrase } from "./license-status";
+import { FL_DISCIPLINE_NOT_DISPLAYED, FL_SUNBIZ_NO_CONFIRMED_MATCH, profileSourcePhrase } from "./license-status";
+import { presentLicenseStatus, type PresentLicenseStatus } from "./license-status-presentation";
 import { getOccupationInfo } from "./occupations";
 import type { ContractorDetail, EntityDetail, LicenseDetail } from "./types";
 
@@ -65,6 +66,19 @@ function isInactiveish(status: string | null | undefined): boolean {
 
 function homeSlug(contractor: ContractorDetail): EvidenceStateSlug {
   return evidenceSlugForContractor(contractor);
+}
+
+function licenseSnapshot(contractor: ContractorDetail, lic: LicenseDetail): PresentLicenseStatus {
+  return presentLicenseStatus({
+    sourceSystem: lic.sourceSystem,
+    primaryStatus: lic.primaryStatus,
+    secondaryStatus: lic.secondaryStatus,
+    statusNormalized: lic.statusNormalized,
+    expirationDate: lic.expirationDate,
+    lastVerifiedAt: lic.lastVerifiedAt,
+    verifyUrl: officialBoardVerifyUrl(contractor),
+    slug: homeSlug(contractor),
+  });
 }
 
 /** States with high-confidence entity auto-linking in product today. */
@@ -129,13 +143,16 @@ export function buildEvidencePillars(contractor: ContractorDetail): EvidencePill
   const isNj = slug === "nj";
   const isFl = slug === "fl";
 
+  const licenseView = lic ? licenseSnapshot(contractor, lic) : null;
   const licenseTone: EvidenceTone = !lic
     ? "neutral"
-    : isActiveStatus(lic.statusNormalized)
-      ? "good"
-      : isInactiveish(lic.statusNormalized)
-        ? "bad"
-        : "warn";
+    : licenseView?.withholdPresentCurrent
+      ? "warn"
+      : isActiveStatus(lic.statusNormalized)
+        ? "good"
+        : isInactiveish(lic.statusNormalized)
+          ? "bad"
+          : "warn";
 
   const entityTone: EvidenceTone = !ent
     ? "neutral"
@@ -199,15 +216,12 @@ export function buildEvidencePillars(contractor: ContractorDetail): EvidencePill
     {
       id: "license",
       label: licenseLabel,
-      statusLine: lic
-        ? authoritativeLicenseStatus({
-            sourceSystem: lic.sourceSystem,
-            primaryStatus: lic.primaryStatus,
-            secondaryStatus: lic.secondaryStatus,
-            statusNormalized: lic.statusNormalized,
-          }).word
-        : "Not on profile",
-      detail: lic ? `${lic.externalKey} · ${occLabel}` : noLicenseDetail,
+      statusLine: licenseView ? licenseView.displayPhrase : "Not on profile",
+      detail: lic
+        ? [`${lic.externalKey} · ${occLabel}`, licenseView?.renewalNote, licenseView?.invalidNote]
+            .filter(Boolean)
+            .join(" ")
+        : noLicenseDetail,
       tone: licenseTone,
       lastVerifiedAt: lic?.lastVerifiedAt ?? null,
     },
@@ -304,7 +318,7 @@ export function buildEvidencePillars(contractor: ContractorDetail): EvidencePill
         ? `${ent.legalName} · Doc ${ent.externalKey}`
         : isNj
           ? "No high-confidence NJ entity match under our strict linking rules."
-          : "No high-confidence Sunbiz match (we only link exact name + location).",
+          : FL_SUNBIZ_NO_CONFIRMED_MATCH,
       tone: entityTone,
       lastVerifiedAt: ent?.lastVerifiedAt ?? null,
     });
@@ -512,18 +526,17 @@ export function findDiscrepancies(contractor: ContractorDetail): DataDiscrepancy
     });
   }
 
-  const licenseWord = authoritativeLicenseStatus({
-    sourceSystem: lic.sourceSystem,
-    primaryStatus: lic.primaryStatus,
-    secondaryStatus: lic.secondaryStatus,
-    statusNormalized: lic.statusNormalized,
-  }).word;
+  const licenseView = licenseSnapshot(contractor, lic);
 
   if (isActiveStatus(lic.statusNormalized) && isInactiveish(ent.status)) {
     out.push({
       id: "status-active-dissolved",
-      title: "License active, entity status is not",
-      detail: `${board} shows ${licenseWord}; entity filing shows ${statusLabel(ent.status)}. Re-check both before you sign — confirm which party is contracting.`,
+      title: licenseView.withholdPresentCurrent
+        ? "Recorded license status and entity status differ"
+        : "License active, entity status is not",
+      detail: licenseView.withholdPresentCurrent
+        ? `${board} recorded ${licenseView.word} in the extract. ${licenseView.renewalNote || ""} Entity filing shows ${statusLabel(ent.status)}. Re-check both before you sign — confirm which party is contracting.`.replace(/\s+/g, " ").trim()
+        : `${board} shows ${licenseView.word}; entity filing shows ${statusLabel(ent.status)}. Re-check both before you sign — confirm which party is contracting.`,
       severity: "attention",
     });
   }
@@ -532,7 +545,7 @@ export function findDiscrepancies(contractor: ContractorDetail): DataDiscrepancy
     out.push({
       id: "status-inactive-active",
       title: "License not active, entity filing looks active",
-      detail: `${board} shows ${licenseWord}; entity filing shows ${statusLabel(ent.status)}. An active business filing does not replace an active construction credential.`,
+      detail: `${board} shows ${licenseView.word}; entity filing shows ${statusLabel(ent.status)}. An active business filing does not replace an active construction credential.`,
       severity: "attention",
     });
   }
@@ -549,31 +562,33 @@ export function buildConsumerMeaning(contractor: ContractorDetail): HiringPoint[
   const ent = contractor.entities[0];
   const slug = homeSlug(contractor);
   const board = boardName(slug);
-  const statusWord = lic
-    ? authoritativeLicenseStatus({
-        sourceSystem: lic.sourceSystem,
-        primaryStatus: lic.primaryStatus,
-        secondaryStatus: lic.secondaryStatus,
-        statusNormalized: lic.statusNormalized,
-      }).word
-    : "";
+  const licenseView = lic ? licenseSnapshot(contractor, lic) : null;
+  const statusWord = licenseView?.word || "";
   const extract = profileSourcePhrase(slug, statusWord);
   const points: HiringPoint[] = [];
   const isTsbpe = (lic?.sourceSystem || "").toLowerCase() === "tx_tsbpe";
+  const licenseDateNote = [licenseView?.renewalNote, licenseView?.invalidNote].filter(Boolean).join(" ");
 
-  if (lic) {
-    if (isActiveStatus(lic.statusNormalized)) {
+  if (lic && licenseView) {
+    if (licenseView.withholdPresentCurrent) {
+      points.push({
+        id: "lic-status",
+        label: "License status",
+        text: `${lic.externalKey} was ${licenseView.attribution}. ${licenseDateNote}`.replace(/\s+/g, " ").trim(),
+        tone: "warn",
+      });
+    } else if (isActiveStatus(lic.statusNormalized)) {
       points.push({
         id: "lic-active",
         label: "License status",
-        text: `${lic.externalKey} is ${statusWord} in our ${extract}. Re-check ${board} the day you hire.`,
+        text: `${lic.externalKey} is ${statusWord} in our ${extract}. Re-check ${board} the day you hire.${licenseDateNote ? ` ${licenseDateNote}` : ""}`,
         tone: "good",
       });
     } else {
       points.push({
         id: "lic-status",
         label: "License status",
-        text: `${lic.externalKey} shows as ${statusWord} in our ${extract}. Confirm current status on the official ${board} site before relying on it.`,
+        text: `${lic.externalKey} shows as ${licenseView.displayPhrase} in our ${extract}. Confirm current status on the official ${board} site before relying on it.${licenseDateNote ? ` ${licenseDateNote}` : ""}`,
         tone: isInactiveish(lic.statusNormalized) ? "bad" : "warn",
       });
     }
@@ -691,7 +706,7 @@ export function buildConsumerMeaning(contractor: ContractorDetail): HiringPoint[
       points.push({
         id: "no-entity",
         label: "Business filing",
-        text: "No high-confidence Sunbiz link. That does not mean unregistered — only that we require a strict name and location match.",
+        text: FL_SUNBIZ_NO_CONFIRMED_MATCH,
         tone: "neutral",
       });
     }
