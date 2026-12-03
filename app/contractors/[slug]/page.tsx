@@ -45,6 +45,7 @@ import {
 import { StatusBadge } from "@/components/ui/StatusBadge";
 import { displayStatusLabel, formatDateTime, statusLabel } from "@/lib/contractors/format";
 import { presentLicenseStatus } from "@/lib/contractors/license-status-presentation";
+import { presentProfileIdentity } from "@/lib/contractors/profile-identity";
 import { getOccupationInfo } from "@/lib/contractors/occupations";
 import { occupationLabel } from "@/lib/states/config";
 import { getContractorBySlug } from "@/lib/contractors/queries";
@@ -211,6 +212,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
       })
     : null;
   const entity = contractor.entities[0];
+  const identity = presentProfileIdentity(contractor);
   const path = `/contractors/${encodeURIComponent(contractor.slug)}`;
   const location = profileLocationLine(
     contractor.primaryCity,
@@ -544,11 +546,19 @@ export default async function ContractorPage({ params, searchParams }: Props) {
           ) : null}
         </div>
         {location ? <p className="mt-3 text-sm text-[var(--muted)] sm:text-[15px]">{location}</p> : null}
-        {(contractor.legalName || contractor.dbaName) && (
+        {(identity.licenseeValue || identity.doingBusinessAsValue) && (
           <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">
-            {contractor.legalName ? <>Legal / linked name: {contractor.legalName}</> : null}
-            {contractor.legalName && contractor.dbaName ? " · " : null}
-            {contractor.dbaName ? <>Principal / DBA field: {contractor.dbaName}</> : null}
+            {identity.licenseeValue ? (
+              <>
+                {identity.licenseeLabel}: {identity.licenseeValue}
+              </>
+            ) : null}
+            {identity.licenseeValue && identity.doingBusinessAsValue ? " · " : null}
+            {identity.doingBusinessAsValue ? (
+              <>
+                {identity.doingBusinessAsLabel}: {identity.doingBusinessAsValue}
+              </>
+            ) : null}
           </p>
         )}
         {!isThin ? (

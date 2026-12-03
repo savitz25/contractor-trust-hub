@@ -24,6 +24,7 @@ import {
   profileSourcePhrase,
 } from "./license-status";
 import { presentLicenseStatus, type PresentLicenseStatus } from "./license-status-presentation";
+import { presentProfileIdentity } from "./profile-identity";
 import { getOccupationInfo } from "./occupations";
 import {
   freshestVerifiedAt,
@@ -44,6 +45,10 @@ export type ShareSummaryModel = {
   displayName: string;
   legalName: string | null;
   dbaName: string | null;
+  licenseeLabel: string | null;
+  licenseeValue: string | null;
+  doingBusinessAsLabel: string | null;
+  doingBusinessAsValue: string | null;
   location: string | null;
   /** Product evidence slug when known; null for other US states not yet in the enum */
   stateSlug: EvidenceStateSlug | null;
@@ -397,10 +402,15 @@ export function buildShareSummary(contractor: ContractorDetail): ShareSummaryMod
         : "No high-confidence entity link in our extract"
       : null;
 
+  const identity = presentProfileIdentity(contractor);
   const model: ShareSummaryModel = {
     displayName: contractor.displayName,
     legalName: contractor.legalName,
     dbaName: contractor.dbaName,
+    licenseeLabel: identity.licenseeLabel,
+    licenseeValue: identity.licenseeValue,
+    doingBusinessAsLabel: identity.doingBusinessAsLabel,
+    doingBusinessAsValue: identity.doingBusinessAsValue,
     location: location || null,
     stateSlug: board.slug,
     stateContextLine: board.stateContextLine,

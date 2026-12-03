@@ -35,11 +35,19 @@ export function TrustReportShareSummary({
         >
           {model.displayName}
         </h1>
-        {(model.legalName || model.dbaName) && (
+        {(model.licenseeValue || model.doingBusinessAsValue) && (
           <p className="mt-1.5 text-sm text-[var(--muted)]">
-            {model.legalName ? <>Legal / linked: {model.legalName}</> : null}
-            {model.legalName && model.dbaName ? " · " : null}
-            {model.dbaName ? <>DBA: {model.dbaName}</> : null}
+            {model.licenseeValue ? (
+              <>
+                {model.licenseeLabel}: {model.licenseeValue}
+              </>
+            ) : null}
+            {model.licenseeValue && model.doingBusinessAsValue ? " · " : null}
+            {model.doingBusinessAsValue ? (
+              <>
+                {model.doingBusinessAsLabel}: {model.doingBusinessAsValue}
+              </>
+            ) : null}
           </p>
         )}
         {model.location ? (

@@ -18,6 +18,7 @@ import {
 } from "../lib/contractors/license-status-presentation";
 import { buildSourceRegister, shouldOmitFloridaDisciplineModule } from "../lib/contractors/source-register";
 import { buildConsumerMeaning, buildEvidencePillars } from "../lib/contractors/trust-report";
+import { presentProfileIdentity } from "../lib/contractors/profile-identity";
 import { buildShareSummary } from "../lib/contractors/share-summary";
 import type { ContractorDetail, LicenseDetail } from "../lib/contractors/types";
 import { profileIndexRobots } from "../lib/contractors/profile-enrichment";
@@ -337,9 +338,19 @@ test("DBPR Current beside a passed expiration stays historical and is not presen
   assert.deepEqual(metadata.robots, { index: true, follow: true });
   assert.match(String((metadata.alternates as { canonical: string }).canonical), /cgc1528314-nufold-inc/);
   const jsonLd = trustReportJsonLd(contractor, "/contractors/cgc1528314-nufold-inc");
-  assert.equal((jsonLd.mainEntity as { name: string }).name, "Nufold Inc");
-  assert.equal((jsonLd.mainEntity as { legalName: string }).legalName, "NUFOLD INCORPORATED");
+  const mainEntity = jsonLd.mainEntity as { "@type": string; name: string };
+  assert.equal(mainEntity.name, "Nufold Inc");
+  assert.equal(mainEntity["@type"], "Organization");
+  assert.equal("legalName" in mainEntity, false);
   assert.equal(JSON.stringify(jsonLd).includes("AggregateRating"), false);
+  assert.equal(JSON.stringify(jsonLd).includes("\"@type\":\"Person\""), false);
+  const identity = presentProfileIdentity(contractor);
+  assert.equal(identity.organizationLegalName, null);
+  assert.equal(identity.licenseeLabel, "Licensee (Florida DBPR)");
+  assert.equal(identity.licenseeValue, "NUFOLD INCORPORATED");
+  // Alex Qualifier is the pre-existing synthetic title-exclusion DBA, not a retrieved Nufold DBA.
+  assert.equal(identity.doingBusinessAsLabel, "Doing business as (Florida DBPR)");
+  assert.equal(identity.doingBusinessAsValue, "Alex Qualifier");
   const meaning = buildConsumerMeaning(contractor).find((point) => point.label === "License status");
   assert.match(meaning?.text || "", /recorded Current/);
   assert.match(meaning?.text || "", /has passed/);
@@ -362,6 +373,11 @@ test("DBPR Current beside a passed expiration stays historical and is not presen
   assert.equal(share.licenseStatus, "recorded Current");
   assert.match(share.rows.find((row) => row.id === "status")?.detail || "", /has passed/);
   assert.equal(share.displayName, "Nufold Inc");
+  assert.equal(share.licenseeLabel, "Licensee (Florida DBPR)");
+  assert.equal(share.licenseeValue, "NUFOLD INCORPORATED");
+  assert.equal(share.doingBusinessAsLabel, "Doing business as (Florida DBPR)");
+  assert.equal(share.doingBusinessAsValue, "Alex Qualifier");
+  assert.equal(share.rows.find((row) => row.id === "entity")?.label, "Sunbiz entity");
 });
 
 test("expiration boundary, future, missing, and invalid dates do not invent a passed or current outcome", () => {
@@ -531,11 +547,160 @@ test("title leads with the H1 name and an individual license is not given a busi
   assert.match(copy.title, /CFC1434733 — Current$/);
   assert.match(copy.description, /for Samuel Austin Hiple/);
   assert.doesNotMatch(copy.title, /Inc|LLC|Corporation/i);
+  const hipleIdentity = presentProfileIdentity(individual);
+  assert.equal(hipleIdentity.organizationLegalName, null);
+  assert.equal(hipleIdentity.licenseeLabel, null);
+  assert.equal(hipleIdentity.doingBusinessAsLabel, null);
+  const hipleJson = trustReportJsonLd(individual, "/contractors/cfc1434733-hiple-samuel-austin");
+  const hipleEntity = hipleJson.mainEntity as { "@type": string; name: string };
+  assert.equal(hipleEntity["@type"], "Organization");
+  assert.equal(hipleEntity.name, "Samuel Austin Hiple");
+  assert.equal("legalName" in hipleEntity, false);
+  assert.doesNotMatch(JSON.stringify(hipleJson), /"@type":"Person"/);
   const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
-  assert.match(page, /Legal \/ linked name/);
-  assert.match(page, /Principal \/ DBA field/);
+  assert.doesNotMatch(page, /Legal \/ linked|Principal \/ DBA|qualifying individual/);
+  assert.match(page, /presentProfileIdentity\(contractor\)/);
+  assert.match(page, /Linked entity:/);
+  assert.match(page, /entity\.matchMethod/);
   assert.match(page, /profileIndexRobots\(enrichment\.enriched\)/);
   assert.match(page, /<h1[^>]*>\s*\{contractor\.displayName\}/);
+  const summary = readFileSync("components/contractor/TrustReportShareSummary.tsx", "utf8");
+  assert.doesNotMatch(summary, /Legal \/ linked|Principal \/ DBA|qualifying individual/);
+  const helper = readFileSync("lib/contractors/profile-identity.ts", "utf8");
+  assert.doesNotMatch(helper, /qualifying individual|@type": "Person"|from "@\/lib\/db"|from "@\/lib\/contractors\/queries"/);
+});
+
+test("licensee labels stay source-specific and organization legalName stays omitted", () => {
+  // Named identities are the assignment fixtures. Licensee strings are those names used as the recorded licensee field.
+  // They are not a database read and are not asserted as Sunbiz registered names. The Nufold DBA above stays synthetic.
+  const named = [
+    { name: "Nufold", license: "CGC1528314" },
+    { name: "Tegridy", license: "CGC1530181" },
+    { name: "Monz Construction Group", license: "CGC1513973" },
+    { name: "Monzalvoroofing Pros", license: "CCC1337296" },
+    { name: "Guyco", license: "CGC062622" },
+    { name: "Storm Authority", license: "CCC1337646" },
+    { name: "Samuel Austin Hiple", license: "CFC1434733" },
+  ];
+  const seen = new Set<string>();
+  for (const item of named) {
+    assert.equal(seen.has(item.license), false);
+    seen.add(item.license);
+    const contractor = profile({
+      slug: item.license.toLowerCase(),
+      displayName: item.name,
+      legalName: item.name,
+      dbaName: null,
+      homeState: "FL",
+      licenses: [license({ sourceSystem: "FL_DBPR", externalKey: item.license, occupationCode: item.license.slice(0, 3) })],
+    });
+    const identity = presentProfileIdentity(contractor);
+    assert.equal(identity.organizationLegalName, null);
+    assert.equal(identity.licenseeLabel, "Licensee (Florida DBPR)");
+    assert.equal(identity.licenseeValue, item.name);
+    assert.equal(identity.doingBusinessAsLabel, null);
+    assert.equal(identity.doingBusinessAsValue, null);
+    const jsonLd = trustReportJsonLd(contractor, `/contractors/${item.license.toLowerCase()}`);
+    const mainEntity = jsonLd.mainEntity as { "@type": string; name: string };
+    assert.equal(mainEntity["@type"], "Organization");
+    assert.equal(mainEntity.name, item.name);
+    assert.equal("legalName" in mainEntity, false);
+    assert.doesNotMatch(JSON.stringify(jsonLd), /"@type":"Person"|qualifying individual/);
+    assert.equal(contractor.licenses[0]?.externalKey, item.license);
+  }
+  assert.notEqual(
+    named.find((item) => item.name === "Monz Construction Group")?.license,
+    named.find((item) => item.name === "Monzalvoroofing Pros")?.license,
+  );
+
+  const blank = presentProfileIdentity(profile({
+    homeState: "FL",
+    legalName: "   ",
+    dbaName: " ",
+    licenses: [license({ sourceSystem: "fl_dbpr", externalKey: "CGC0000002" })],
+  }));
+  assert.equal(blank.licenseeValue, null);
+  assert.equal(blank.doingBusinessAsValue, null);
+
+  // Sample ROC DBA, Cross State DBA, and County DBA are synthetic label fixtures, not retrieved source DBAs.
+  const arizona = profile({
+    slug: "az-revoked",
+    displayName: "Sample ROC License",
+    legalName: "Sample ROC License",
+    dbaName: "Sample ROC DBA",
+    homeState: "AZ",
+    licenses: [license({
+      sourceSystem: "az_roc",
+      externalKey: "AZ-ROC:354129",
+      occupationCode: "CR-11",
+      state: "AZ",
+    })],
+  });
+  const arizonaIdentity = presentProfileIdentity(arizona);
+  assert.equal(arizonaIdentity.licenseeLabel, "Licensee (Arizona ROC)");
+  assert.equal(arizonaIdentity.doingBusinessAsLabel, "Doing business as (Arizona ROC)");
+  assert.doesNotMatch(`${arizonaIdentity.licenseeLabel} ${arizonaIdentity.doingBusinessAsLabel}`, /Florida DBPR|Legal \/ linked/);
+  assert.equal("legalName" in (trustReportJsonLd(arizona, "/contractors/az-revoked").mainEntity as object), false);
+
+  const floridaHomeOtherBoard = presentProfileIdentity(profile({
+    homeState: "FL",
+    legalName: "Cross State Licensee",
+    dbaName: "Cross State DBA",
+    licenses: [license({ sourceSystem: "az_roc", externalKey: "AZ-ROC:354129", state: "AZ" })],
+  }));
+  assert.equal(floridaHomeOtherBoard.licenseeLabel, "Licensee (Arizona ROC)");
+  assert.equal(floridaHomeOtherBoard.doingBusinessAsLabel, "Doing business as (Arizona ROC)");
+  assert.doesNotMatch(`${floridaHomeOtherBoard.licenseeLabel} ${floridaHomeOtherBoard.doingBusinessAsLabel}`, /Florida DBPR/);
+
+  const unknown = presentProfileIdentity(profile({
+    homeState: "FL",
+    legalName: "County Licensee",
+    dbaName: "County DBA",
+    licenses: [license({ sourceSystem: "county_local", externalKey: "LOCAL-1" })],
+  }));
+  assert.equal(unknown.licenseeLabel, "Licensee");
+  assert.equal(unknown.doingBusinessAsLabel, "Doing business as");
+  assert.equal(unknown.organizationLegalName, null);
+  assert.doesNotMatch(`${unknown.licenseeLabel} ${unknown.doingBusinessAsLabel}`, /DBPR|Legal/);
+
+  const sunbizName = "Registered Sunbiz Entity LLC";
+  const linked = profile({
+    displayName: "Listed Licensee",
+    legalName: "Listed Licensee",
+    dbaName: null,
+    homeState: "FL",
+    licenses: [license({ sourceSystem: "fl_dbpr", externalKey: "CGC0000001" })],
+    entities: [{
+      id: "ent-sunbiz",
+      externalKey: "L26000000001",
+      legalName: sunbizName,
+      status: "Active",
+      entityType: null,
+      formationDate: null,
+      principalAddress: null,
+      city: "Tampa",
+      state: "FL",
+      postalCode: null,
+      registeredAgentName: null,
+      officers: [],
+      matchMethod: "exact_name_zip5",
+      matchConfidence: 0.99,
+      lastVerifiedAt: EXTRACT_AT,
+      sourceSystem: "fl_sunbiz",
+    }],
+  });
+  const linkedIdentity = presentProfileIdentity(linked);
+  assert.equal(linkedIdentity.organizationLegalName, null);
+  assert.equal(linkedIdentity.licenseeValue, "Listed Licensee");
+  assert.notEqual(linkedIdentity.licenseeValue, sunbizName);
+  const linkedJson = JSON.stringify(trustReportJsonLd(linked, "/contractors/example-profile"));
+  assert.equal(linkedJson.includes("legalName"), false);
+  assert.equal(linkedJson.includes(sunbizName), false);
+  assert.doesNotMatch(linkedJson, /"@type":"Person"/);
+  const linkedShare = buildShareSummary(linked);
+  assert.equal(linkedShare.rows.find((row) => row.id === "entity")?.label, "Sunbiz entity");
+  assert.equal(linkedShare.rows.find((row) => row.id === "entity")?.detail, sunbizName);
+  assert.match(linkedShare.rows.find((row) => row.id === "entity")?.value || "", /Active/);
 });
 
 test("presentation changes do not alter indexing, sitemap, or publication guards", () => {

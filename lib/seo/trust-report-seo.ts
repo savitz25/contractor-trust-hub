@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { displayCounty } from "@/lib/contractors/county-display";
 import { presentLicenseStatus } from "@/lib/contractors/license-status-presentation";
+import { presentProfileIdentity } from "@/lib/contractors/profile-identity";
 import { officialBoardVerifyUrl } from "@/lib/contractors/trust-report";
 import type { ContractorDetail } from "@/lib/contractors/types";
 import { occupationLabel } from "@/lib/states/config";
@@ -117,6 +118,33 @@ export function trustReportJsonLd(c: ContractorDetail, path: string): Record<str
     ? (/county$/i.test(countyLabel) ? countyLabel : `${countyLabel} County`)
     : undefined;
   const copy = trustReportCopy(c);
+  const identity = presentProfileIdentity(c);
+  const mainEntity: Record<string, unknown> = {
+    "@type": "Organization",
+    name: c.displayName,
+    address:
+      c.primaryCity || countyLabel || region
+        ? {
+            "@type": "PostalAddress",
+            addressLocality: c.primaryCity || undefined,
+            addressRegion: region,
+            addressCountry: "US",
+          }
+        : undefined,
+    containedInPlace: countyPlace
+      ? { "@type": "AdministrativeArea", name: countyPlace }
+      : undefined,
+    identifier: cred
+      ? {
+          "@type": "PropertyValue",
+          name: `${boardShortLabel(slug)} credential`,
+          value: cred,
+        }
+      : undefined,
+  };
+  if (identity.organizationLegalName) {
+    mainEntity.legalName = identity.organizationLegalName;
+  }
 
   return {
     "@context": "https://schema.org",
@@ -124,30 +152,7 @@ export function trustReportJsonLd(c: ContractorDetail, path: string): Record<str
     name: copy.title,
     url: absoluteUrl(path),
     description: copy.description,
-    mainEntity: {
-      "@type": "Organization",
-      name: c.displayName,
-      legalName: c.legalName || undefined,
-      address:
-        c.primaryCity || countyLabel || region
-          ? {
-              "@type": "PostalAddress",
-              addressLocality: c.primaryCity || undefined,
-              addressRegion: region,
-              addressCountry: "US",
-            }
-          : undefined,
-      containedInPlace: countyPlace
-        ? { "@type": "AdministrativeArea", name: countyPlace }
-        : undefined,
-      identifier: cred
-        ? {
-            "@type": "PropertyValue",
-            name: `${boardShortLabel(slug)} credential`,
-            value: cred,
-          }
-        : undefined,
-    },
+    mainEntity,
     isPartOf: {
       "@type": "WebSite",
       name: "Contractor Trust Hub",
