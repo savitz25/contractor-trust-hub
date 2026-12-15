@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import {
   poolerModeFromConnectionString,
   query,
+  DbOverloadError,
   setDbTestHooks,
   withDbClient,
   withDbSession,
@@ -185,4 +186,86 @@ test("concurrent sessions queue on one checkout and recover after an error", asy
   assert.ok(elapsedMs >= 120, `queue returned too fast (${elapsedMs.toFixed(1)}ms); work overlapped`);
   assert.ok(elapsedMs < 1_500, `queue latency ${elapsedMs.toFixed(1)}ms reached the connect timeout`);
   console.log(`[pool-queue] measured serialized elapsed ${elapsedMs.toFixed(1)}ms connects=${connects} maxConnects=${maxConnects}`);
+});
+
+function capacityError(): Error {
+  return new Error("(EMAXCONNSESSION) max clients reached in session mode - max clients are limited to pool_size: 4");
+}
+
+function okClient() {
+  return {
+    async query() {
+      return { rows: [{ ok: 1 }] };
+    },
+    release() {},
+  } as unknown as PoolClient;
+}
+
+test("a pooler capacity refusal is retried inside the budget, then succeeds", async () => {
+  let attempts = 0;
+  setDbTestHooks({
+    poolerMode: "session",
+    connect: async () => {
+      attempts += 1;
+      if (attempts < 3) throw capacityError();
+      return okClient();
+    },
+  });
+  try {
+    const rows = await query<{ ok: number }>("SELECT 1");
+    assert.equal(rows[0]?.ok, 1);
+    assert.equal(attempts, 3);
+  } finally {
+    setDbTestHooks(null);
+  }
+});
+
+test("a pooler capacity refusal stops after the budget and stays a capacity error", async () => {
+  process.env.DB_CAPACITY_RETRY_BUDGET_MS = "200";
+  let attempts = 0;
+  setDbTestHooks({
+    poolerMode: "session",
+    connect: async () => {
+      attempts += 1;
+      throw capacityError();
+    },
+  });
+  const started = performance.now();
+  try {
+    await assert.rejects(() => withDbSession(async () => "never"), /max clients reached/);
+  } finally {
+    setDbTestHooks(null);
+    delete process.env.DB_CAPACITY_RETRY_BUDGET_MS;
+  }
+  const elapsed = performance.now() - started;
+  assert.ok(attempts >= 3, `expected backoff retries, saw ${attempts}`);
+  assert.ok(elapsed < 1_000, `retry budget overran: ${elapsed.toFixed(0)}ms`);
+});
+
+test("the per-instance line is bounded by length and by wait", async () => {
+  process.env.DB_MAX_QUEUED_CHECKOUTS = "2";
+  process.env.DB_MAX_QUEUE_WAIT_MS = "50";
+  setDbTestHooks({ poolerMode: "session", connect: async () => okClient() });
+  try {
+    const first = withDbSession(() => delay(120).then(() => "first"));
+    const second = withDbSession(async () => "second");
+    const third = withDbSession(async () => "third");
+    const settled = await Promise.allSettled([first, second, third]);
+    assert.equal(settled[0].status, "fulfilled");
+    // Admitted, but it waited longer than the line allows.
+    assert.equal(settled[1].status, "rejected");
+    if (settled[1].status === "rejected") {
+      assert.ok(settled[1].reason instanceof DbOverloadError);
+      assert.match(String(settled[1].reason.message), /queue_wait/);
+    }
+    // Refused at once: the line was full.
+    assert.equal(settled[2].status, "rejected");
+    if (settled[2].status === "rejected") assert.match(String(settled[2].reason.message), /queue_full/);
+    // The line recovers.
+    assert.equal(await withDbSession(async () => "after"), "after");
+  } finally {
+    setDbTestHooks(null);
+    delete process.env.DB_MAX_QUEUED_CHECKOUTS;
+    delete process.env.DB_MAX_QUEUE_WAIT_MS;
+  }
 });
