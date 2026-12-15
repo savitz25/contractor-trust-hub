@@ -168,6 +168,38 @@ export function dbDiagnosticCode(err: unknown): string {
   return parts.join(" ");
 }
 
+const preparedClients = new WeakSet<PoolClient>();
+const clientTurn = new WeakMap<PoolClient, Promise<void>>();
+let poolTurn: Promise<void> = Promise.resolve();
+
+/**
+ * One checkout at a time. The serverless pool allows one client. A second
+ * connect while that client is busy waits until connectionTimeoutMillis and
+ * surfaces as a profile 500. Queue the work instead of stacking connects.
+ */
+function enqueue<T>(fn: () => Promise<T>): Promise<T> {
+  const run = poolTurn.then(fn, fn);
+  poolTurn = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
+/** node-pg clients reject overlapping queries. Serialize a shared session. */
+function onClient<T>(client: PoolClient, fn: () => Promise<T>): Promise<T> {
+  const prev = clientTurn.get(client) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  clientTurn.set(
+    client,
+    run.then(
+      () => undefined,
+      () => undefined
+    )
+  );
+  return run;
+}
+
 function logDbError(phase: string, err: unknown, sqlPreview: string): void {
   console.error(
     `[db] ${phase} ${dbDiagnosticCode(err)} sql=${sqlPreview.slice(0, 80).replace(/\s+/g, " ")}`
@@ -192,15 +224,19 @@ async function connectPoolClient(): Promise<PoolClient> {
  * One session-pooler client for a batch of reads.
  * The outermost call connects and releases. Nested calls reuse that client
  * and must not connect again: the serverless pool allows one client.
+ * The whole session, including its checkout, is on the pool queue so an
+ * unrelated query cannot wait out the connection timeout behind it.
  */
 export async function withDbSession<T>(fn: () => Promise<T>): Promise<T> {
   if (dbSession.getStore()) return fn();
-  const client = await connectPoolClient();
-  try {
-    return await withDbClient(client, fn);
-  } finally {
-    client.release();
-  }
+  return enqueue(async () => {
+    const client = await connectPoolClient();
+    try {
+      return await withDbClient(client, fn);
+    } finally {
+      client.release();
+    }
+  });
 }
 
 async function runOnClient<T extends QueryResultRow>(
@@ -209,21 +245,37 @@ async function runOnClient<T extends QueryResultRow>(
   params: unknown[] | undefined,
   statementTimeoutMs: number
 ): Promise<T[]> {
-  try {
-    await client.query("BEGIN");
-    // LOCAL so it resets on COMMIT/ROLLBACK — safe on Session pooler.
-    await client.query(`SET LOCAL statement_timeout = ${Math.max(1000, statementTimeoutMs)}`);
-    const res = await client.query<T>(text, params);
-    await client.query("COMMIT");
-    return res.rows;
-  } catch (err) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      /* ignore */
+  return onClient(client, async () => {
+    const timeoutMs = Math.max(1000, Math.floor(statementTimeoutMs));
+    // Custom timeouts stay inside a transaction so SET LOCAL cannot leak
+    // onto the next request that reuses this pooled connection.
+    if (timeoutMs !== DEFAULT_STATEMENT_TIMEOUT_MS) {
+      try {
+        await client.query("BEGIN");
+        await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);
+        const res = await client.query<T>(text, params);
+        await client.query("COMMIT");
+        return res.rows;
+      } catch (err) {
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          /* ignore */
+        }
+        throw err;
+      }
     }
-    throw err;
-  }
+
+    // Default profile and directory reads: one session SET, then the statement.
+    // A BEGIN/SET LOCAL/COMMIT around every read was four pooler round trips
+    // per statement and made Trust Reports miss a 2–3s budget.
+    if (!preparedClients.has(client)) {
+      await client.query(`SET statement_timeout = ${DEFAULT_STATEMENT_TIMEOUT_MS}`);
+      preparedClients.add(client);
+    }
+    const res = await client.query<T>(text, params);
+    return res.rows;
+  });
 }
 
 async function queryOnce<T extends QueryResultRow>(
@@ -234,14 +286,14 @@ async function queryOnce<T extends QueryResultRow>(
   const bound = dbSession.getStore();
   if (bound) return runOnClient<T>(bound, text, params, statementTimeoutMs);
 
-  const poolClient = getPool();
-  let client: PoolClient | null = null;
-  try {
-    client = await poolClient.connect();
-    return await runOnClient<T>(client, text, params, statementTimeoutMs);
-  } finally {
-    client?.release();
-  }
+  return enqueue(async () => {
+    const client = await connectPoolClient();
+    try {
+      return await runOnClient<T>(client, text, params, statementTimeoutMs);
+    } finally {
+      client.release();
+    }
+  });
 }
 
 /**

@@ -55,8 +55,62 @@ test("profile reads share one session client and do not reconnect", async () => 
   );
   assert.equal(inner.sql.length, 0);
   assert.equal(outer.releases(), 0);
-  assert.equal(outer.sql.filter((sql) => sql === "BEGIN").length, 2);
-  assert.equal(outer.sql.filter((sql) => sql === "COMMIT").length, 2);
+  assert.equal(outer.sql.filter((sql) => sql.startsWith("SET statement_timeout")).length, 1);
+  assert.equal(outer.sql.filter((sql) => sql === "BEGIN").length, 0);
+  assert.equal(outer.sql.filter((sql) => sql === "COMMIT").length, 0);
+});
+
+test("parallel session reads do not overlap on the one client", async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const sql: string[] = [];
+  const client = {
+    async query(text: string) {
+      sql.push(text);
+      if (text.startsWith("SELECT")) {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        inFlight -= 1;
+      }
+      return { rows: [{ n: 1 }] };
+    },
+    release() {},
+  };
+
+  await withDbClient(client as unknown as PoolClient, () =>
+    Promise.all([query("SELECT 1 AS n"), query("SELECT 2 AS n")]),
+  );
+
+  assert.equal(maxInFlight, 1);
+  assert.equal(sql.filter((statement) => statement.startsWith("SET statement_timeout")).length, 1);
+  assert.deepEqual(
+    sql.filter((statement) => statement.startsWith("SELECT")),
+    ["SELECT 1 AS n", "SELECT 2 AS n"],
+  );
+});
+
+test("a custom statement timeout stays transactional and rolls back", async () => {
+  const outer = fakeClient();
+  await withDbClient(outer.client, () => query("SELECT 1", [], { statementTimeoutMs: 1500 }));
+  assert.equal(outer.sql.filter((sql) => sql === "BEGIN").length, 1);
+  assert.equal(outer.sql.filter((sql) => sql.startsWith("SET LOCAL statement_timeout")).length, 1);
+  assert.equal(outer.sql.filter((sql) => sql === "COMMIT").length, 1);
+
+  let selects = 0;
+  const bound = fakeClient((sql) => {
+    if (sql.startsWith("SELECT")) {
+      selects += 1;
+      throw new Error("EMAXCONNSESSION");
+    }
+  });
+  await assert.rejects(
+    () => withDbClient(bound.client, () => query("SELECT 1", [], { statementTimeoutMs: 1500 })),
+    /EMAXCONNSESSION/,
+  );
+  assert.equal(selects, 1);
+  assert.ok(bound.sql.includes("ROLLBACK"));
+  assert.equal(bound.releases(), 0);
 });
 
 test("a session does not open a second connection after a capacity error", async () => {
@@ -73,7 +127,8 @@ test("a session does not open a second connection after a capacity error", async
     /EMAXCONNSESSION/,
   );
   assert.equal(selects, 1);
-  assert.ok(bound.sql.includes("ROLLBACK"));
+  assert.equal(bound.sql.includes("ROLLBACK"), false);
+  assert.equal(bound.sql.filter((sql) => sql.startsWith("SET statement_timeout")).length, 1);
   assert.equal(bound.releases(), 0);
 });
 

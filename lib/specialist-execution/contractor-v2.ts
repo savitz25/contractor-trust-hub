@@ -395,8 +395,7 @@ type CohortRow = {
 /**
  * POST-R1-CON-LOCAL-001: the count query and the row query used to be two fully separate,
  * sequential db.queryOne/db.query calls -- each independently acquires and releases a Postgres pool
- * client (lib/db.ts's queryOnce: connect -> BEGIN -> SET LOCAL statement_timeout -> query -> COMMIT
- * -> release). Under the production single-client-per-serverless-isolate Supabase session pooler,
+ * client (lib/db.ts queryOnce: one checkout, then the statement). Under the production single-client-per-serverless-isolate Supabase session pooler,
  * that doubles connection-acquisition contention and doubles the cold-page I/O this request pays for
  * (each query independently touches the licenses/contractors pages its own scan needs). This is the
  * exact pattern lib/ask/execute.ts's buildCohortRowsSql already fixed under TH-DISCOVERY-FINAL-REPAIR-A

@@ -3,6 +3,7 @@
  * Auto-join activity only via exact license key match in extracts/DB.
  */
 
+import { cache } from "react";
 import { contractorActivityFromExtracts } from "@/lib/property/permits";
 import type { ContractorDetail } from "./types";
 
@@ -142,7 +143,7 @@ export function showUnlinkedPermitHistory(input: {
 }
 
 /** Async path: try DB rollups first (migration 006), then file extracts. */
-export async function getActivitySignalsAsync(
+async function loadActivitySignals(
   contractor: ContractorDetail
 ): Promise<ActivitySignalState> {
   const keys = contractor.licenses
@@ -175,3 +176,6 @@ export async function getActivitySignalsAsync(
 
   return getActivitySignals(contractor);
 }
+
+/** Request-cached so the profile session and the Activity section share one rollup. */
+export const getActivitySignalsAsync = cache(loadActivitySignals);

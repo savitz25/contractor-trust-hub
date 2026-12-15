@@ -48,9 +48,9 @@ type PermitReadDeps = {
 };
 
 /**
- * One license-id lookup, then the candidate page and the true count together.
- * The two profile sections used to call the candidate and count readers
- * separately, and each reader repeated the license lookup.
+ * One license-id lookup, then the candidate page and the true count.
+ * These run one after another. The serverless pool has one client, and two
+ * overlapping reads on it wait out the connection timeout.
  */
 export async function loadPermitEvidenceReads(
   contractorId: string,
@@ -58,10 +58,11 @@ export async function loadPermitEvidenceReads(
 ): Promise<{ candidates: RawPermitEvidenceRow[]; total: number }> {
   const licenseIds = await (deps.licenseIds ?? licenseIdsForContractor)(contractorId);
   if (!licenseIds.length) return { candidates: [], total: 0 };
-  const [candidates, total] = await Promise.all([
-    (deps.candidates ?? fetchPermitEvidenceCandidatesWithLicenses)(contractorId, licenseIds),
-    (deps.total ?? fetchPermitEvidenceTotalWithLicenses)(contractorId, licenseIds),
-  ]);
+  const candidates = await (deps.candidates ?? fetchPermitEvidenceCandidatesWithLicenses)(
+    contractorId,
+    licenseIds
+  );
+  const total = await (deps.total ?? fetchPermitEvidenceTotalWithLicenses)(contractorId, licenseIds);
   return { candidates, total };
 }
 

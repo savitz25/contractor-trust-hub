@@ -8,10 +8,8 @@ export async function ActivitySection({
 }: {
   contractor: ContractorDetail;
 }) {
-  const [signals, permits] = await Promise.all([
-    getActivitySignalsAsync(contractor),
-    getConfirmedDbprPermitEvidenceForRequest(contractor.id),
-  ]);
+  const signals = await getActivitySignalsAsync(contractor);
+  const permits = await getConfirmedDbprPermitEvidenceForRequest(contractor.id);
   if (!showUnlinkedPermitHistory({
     activityStatus: signals.status,
     confirmedPermits: permits.status === "available",

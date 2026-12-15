@@ -49,6 +49,8 @@ import { presentProfileIdentity } from "@/lib/contractors/profile-identity";
 import { getOccupationInfo } from "@/lib/contractors/occupations";
 import { occupationLabel } from "@/lib/states/config";
 import { getContractorBySlug } from "@/lib/contractors/queries";
+import { getActivitySignalsAsync } from "@/lib/contractors/activity-signals";
+import { getConfirmedDbprPermitEvidenceForRequest } from "@/lib/contractors/permit-evidence-request";
 import { dbDiagnosticCode, withDbSession } from "@/lib/db";
 import { publicProfileDbMessage } from "@/lib/public-error";
 import {
@@ -245,16 +247,24 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   const showClaimCta = customerRolloutEnabled;
   // Publication is governed by Ask's active-authority projection. Claim-intake
   // rollout only controls whether a new claim CTA is offered.
-  const publicState = claimProfile ? await getPublicContractorState(claimProfile.id) : null;
-  const businessProfile = publicState?.profile ?? null;
-  const businessReplies = publicState?.replies ?? null;
-  // The profile lookup has released its client. The Ask fetch above stays outside
-  // this session so a publication request does not pin the only pool connection.
-  const { websiteEnrichment, oshaRecords, entityLineage } = await withDbSession(async () => {
+  // The Ask fetch starts now and is awaited after the database session so its
+  // 1500ms timeout never holds the only pool client.
+  const publicStatePromise = claimProfile ? getPublicContractorState(claimProfile.id) : Promise.resolve(null);
+  const loaded = await withDbSession(async () => {
+    // Prime Florida evidence on this client. Child sections read the request cache.
+    if (isFlFull) {
+      await getActivitySignalsAsync(contractor);
+      await getConfirmedDbprPermitEvidenceForRequest(contractor.id);
+    }
+    const early = await Promise.race([
+      publicStatePromise.then((state) => ({ ready: true as const, state })),
+      Promise.resolve({ ready: false as const, state: null }),
+    ]);
     // MD-ENRICH-001: business-website evidence; a business-managed profile supersedes it.
-    const websiteEnrichment = businessProfile
-      ? null
-      : await loadBusinessWebsiteEnrichment(contractor.id);
+    const websiteEnrichment =
+      early.ready && early.state?.profile
+        ? null
+        : await loadBusinessWebsiteEnrichment(contractor.id);
     const oshaRecords =
       (isFlFull || isNj) && isOshaProfileEnabled()
         ? await loadPublicOshaSafetyRecord({
@@ -270,6 +280,11 @@ export default async function ContractorPage({ params, searchParams }: Props) {
         : null;
     return { websiteEnrichment, oshaRecords, entityLineage };
   });
+  const publicState = await publicStatePromise;
+  const businessProfile = publicState?.profile ?? null;
+  const businessReplies = publicState?.replies ?? null;
+  const websiteEnrichment = businessProfile ? null : loaded.websiteEnrichment;
+  const { oshaRecords, entityLineage } = loaded;
   const claimCtaRendered = Boolean(claimProfile && (businessProfile || showClaimCta));
 
   return (

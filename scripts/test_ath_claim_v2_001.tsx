@@ -332,7 +332,8 @@ test("S: official evidence remains readable when the Ask customer layer is unava
   assert.equal(await fetchPublicContractorState(PROFILE.id, ASK, throws), null);
   assert.equal(await fetchPublicContractorState(PROFILE.id, ASK, rejected), null);
   const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
-  assert.match(page, /const publicState = claimProfile \? await getPublicContractorState\(claimProfile\.id\) : null/);
+  assert.match(page, /const publicStatePromise = claimProfile \? getPublicContractorState\(claimProfile\.id\) : Promise\.resolve\(null\)/);
+  assert.match(page, /const publicState = await publicStatePromise/);
   assert.match(page, /claimProfile && \(businessProfile \|\| showClaimCta\) \? <ManageProfileCta/);
 });
 
