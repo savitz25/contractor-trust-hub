@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { getContractorBySlug } from "@/lib/contractors/queries";
+import { isProfileOverloadError, profileOverloaded } from "@/lib/profile-overload";
 import {
   isSoftProfileLookupError,
   isTransientProfileDbError,
@@ -18,6 +19,7 @@ export async function assertContractorExistsBeforeStreaming(
   try {
     contractor = await lookup(slug);
   } catch (error) {
+    if (isProfileOverloadError(error)) profileOverloaded();
     if (isTransientProfileDbError(error) || !isSoftProfileLookupError(error)) {
       throw error;
     }

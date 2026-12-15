@@ -224,6 +224,30 @@ test("missing profile is rejected before the route loading boundary", async () =
   );
 });
 
+test("session-slot exhaustion is overload, not a missing profile", async () => {
+  const capacity = new Error(
+    "(EMAXCONNSESSION) max clients reached in session mode - max clients are limited to pool_size: 4",
+  );
+  const { GET, HEAD } = await import("../app/api/profile-overload/route");
+  assert.equal((await GET()).status, 503);
+  assert.equal((await HEAD()).status, 503);
+  assert.equal((await GET()).headers.get("retry-after"), "2");
+  assert.match(await (await GET()).text(), /temporarily unavailable/);
+  assert.doesNotMatch(await (await GET()).text(), /not found/i);
+  await assert.rejects(
+    () =>
+      assertContractorExistsBeforeStreaming("b1-capacity-profile", async () => {
+        throw capacity;
+      }),
+    (error: unknown) =>
+      typeof error === "object" &&
+      error !== null &&
+      "digest" in error &&
+      String(error.digest).startsWith("NEXT_REDIRECT;") &&
+      String(error.digest).includes("/api/profile-overload"),
+  );
+});
+
 test("the early profile guard still rethrows transient C2 database errors", async () => {
   const timeout = new Error("canceling statement due to statement timeout");
   await assert.rejects(

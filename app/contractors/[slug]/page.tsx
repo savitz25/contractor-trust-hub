@@ -53,6 +53,7 @@ import { getActivitySignalsAsync } from "@/lib/contractors/activity-signals";
 import { getConfirmedDbprPermitEvidenceForRequest } from "@/lib/contractors/permit-evidence-request";
 import { dbDiagnosticCode, withDbSession } from "@/lib/db";
 import { publicProfileDbMessage } from "@/lib/public-error";
+import { isProfileOverloadError, profileOverloaded } from "@/lib/profile-overload";
 import {
   isSoftProfileLookupError,
   isTransientProfileDbError,
@@ -123,6 +124,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const metadata = trustReportMetadata(c);
     return { ...metadata, robots: profileIndexRobots(enrichment.enriched) };
   } catch (error) {
+    if (isProfileOverloadError(error)) profileOverloaded();
     return metadataAfterProfileLookupError(error);
   }
 }
@@ -151,6 +153,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   try {
     contractor = await getContractorBySlug(slug);
   } catch (e) {
+    if (isProfileOverloadError(e)) profileOverloaded();
     if (isTransientProfileDbError(e) || !isSoftProfileLookupError(e)) throw e;
     console.error("[profile] lookup failed", dbDiagnosticCode(e));
     return (

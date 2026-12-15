@@ -232,7 +232,10 @@ test("a pooler capacity refusal stops after the budget and stays a capacity erro
   });
   const started = performance.now();
   try {
-    await assert.rejects(() => withDbSession(async () => "never"), /max clients reached/);
+    await assert.rejects(
+      () => withDbSession(async () => "never"),
+      (err: unknown) => err instanceof DbOverloadError && /max clients reached/.test(String(err.message)),
+    );
   } finally {
     setDbTestHooks(null);
     delete process.env.DB_CAPACITY_RETRY_BUDGET_MS;
@@ -240,6 +243,28 @@ test("a pooler capacity refusal stops after the budget and stays a capacity erro
   const elapsed = performance.now() - started;
   assert.ok(attempts >= 3, `expected backoff retries, saw ${attempts}`);
   assert.ok(elapsed < 1_000, `retry budget overran: ${elapsed.toFixed(0)}ms`);
+});
+
+test("query does not start a second capacity storm after the budget", async () => {
+  process.env.DB_CAPACITY_RETRY_BUDGET_MS = "1";
+  let attempts = 0;
+  setDbTestHooks({
+    poolerMode: "session",
+    connect: async () => {
+      attempts += 1;
+      throw capacityError();
+    },
+  });
+  try {
+    await assert.rejects(
+      () => query("SELECT 1"),
+      (err: unknown) => err instanceof DbOverloadError,
+    );
+  } finally {
+    setDbTestHooks(null);
+    delete process.env.DB_CAPACITY_RETRY_BUDGET_MS;
+  }
+  assert.equal(attempts, 1);
 });
 
 test("the per-instance line is bounded by length and by wait", async () => {

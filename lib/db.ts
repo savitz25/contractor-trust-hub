@@ -233,8 +233,12 @@ const capacityRetryBudgetMs = () => Number(process.env.DB_CAPACITY_RETRY_BUDGET_
 
 /** Raised locally when this instance is overloaded. Classified as capacity, never as a query fault. */
 export class DbOverloadError extends Error {
-  constructor(reason: "queue_full" | "queue_wait") {
-    super(`MaxClientsInSessionMode: local ${reason}`);
+  constructor(reason: "queue_full" | "queue_wait" | "pool_refused") {
+    super(
+      reason === "pool_refused"
+        ? "MaxClientsInSessionMode: max clients reached in session mode"
+        : `MaxClientsInSessionMode: local ${reason}`,
+    );
     this.name = "DbOverloadError";
   }
 }
@@ -329,6 +333,9 @@ async function connectPoolClient(): Promise<PoolClient> {
         continue;
       }
       logDbError("connect", err, "CONNECT");
+      // The budget above is the only capacity retry. A second query() retry
+      // would stampede the same four session slots. Overload is not a query fault.
+      if (capacity) throw new DbOverloadError("pool_refused");
       throw err;
     }
   }
