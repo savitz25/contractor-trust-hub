@@ -13,6 +13,43 @@ import { Pool, type PoolClient, type QueryResultRow } from "pg";
  * Env: DATABASE_URL (preferred) or POSTGRES_URL.
  */
 
+export type DbPoolerMode = "session" | "transaction";
+
+let activePoolerMode: DbPoolerMode = "session";
+let testConnect: (() => Promise<PoolClient>) | null = null;
+
+/**
+ * Session pooler and direct Postgres keep one backend for the client connection,
+ * so one session `SET statement_timeout` covers later statements on that client.
+ * Transaction pooler (Supabase port 6543) may hand back the backend after each
+ * autocommit statement, so a session SET would miss the next statement and could
+ * leak onto another borrower. That URL stays on SET LOCAL inside a transaction.
+ */
+export function poolerModeFromConnectionString(connectionString: string): DbPoolerMode {
+  const port = connectionPort(connectionString);
+  return port === "6543" ? "transaction" : "session";
+}
+
+function connectionPort(connectionString: string): string {
+  try {
+    const url = new URL(connectionString.replace(/^postgres(ql)?:/i, "http:"));
+    return url.port;
+  } catch {
+    return connectionString.match(/:(\d{2,5})(?:\/|\?|$)/)?.[1] ?? "";
+  }
+}
+
+/** Test-only. Production refuses the hook so a request cannot replace the pool. */
+export function setDbTestHooks(
+  hooks: { connect?: (() => Promise<PoolClient>) | null; poolerMode?: DbPoolerMode } | null
+): void {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("db test hooks are refused in production");
+  }
+  testConnect = hooks?.connect ?? null;
+  activePoolerMode = hooks?.poolerMode ?? "session";
+}
+
 let pool: Pool | null = null;
 const dbSession = new AsyncLocalStorage<PoolClient>();
 
@@ -67,6 +104,7 @@ function getPool(): Pool {
   const isSupabase =
     rawConnectionString.includes("supabase") ||
     rawConnectionString.includes("pooler.supabase");
+  activePoolerMode = poolerModeFromConnectionString(rawConnectionString);
   const needsSsl =
     isSupabase ||
     /sslmode=(?:prefer|require|verify-ca|verify-full|no-verify)/i.test(rawConnectionString) ||
@@ -207,6 +245,7 @@ function logDbError(phase: string, err: unknown, sqlPreview: string): void {
 }
 
 async function connectPoolClient(): Promise<PoolClient> {
+  if (testConnect) return testConnect();
   const poolClient = getPool();
   try {
     return await poolClient.connect();
@@ -247,9 +286,10 @@ async function runOnClient<T extends QueryResultRow>(
 ): Promise<T[]> {
   return onClient(client, async () => {
     const timeoutMs = Math.max(1000, Math.floor(statementTimeoutMs));
-    // Custom timeouts stay inside a transaction so SET LOCAL cannot leak
-    // onto the next request that reuses this pooled connection.
-    if (timeoutMs !== DEFAULT_STATEMENT_TIMEOUT_MS) {
+    // Transaction pooler and any non-default timeout stay inside a transaction.
+    // SET LOCAL cannot leak onto the next request that reuses this connection,
+    // and it cannot be split from the statement across two backends.
+    if (activePoolerMode !== "session" || timeoutMs !== DEFAULT_STATEMENT_TIMEOUT_MS) {
       try {
         await client.query("BEGIN");
         await client.query(`SET LOCAL statement_timeout = ${timeoutMs}`);

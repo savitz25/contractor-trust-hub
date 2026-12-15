@@ -64,7 +64,7 @@ See [STAGE_8C_LIVE_DATA_OPS.md](./STAGE_8C_LIVE_DATA_OPS.md) § Post-load UI smo
 |-------|------|
 | Pool on Vercel | `lib/db.ts` uses **max 1** client per isolate (Session pooler safe) |
 | Connect timeout | ~8s; one safe retry on connect/capacity errors only |
-| Statement timeout | One session `SET statement_timeout` (~8s) per pooled client. A non-default timeout still uses `SET LOCAL` inside a transaction so it cannot leak. Profile reads are queued so the one-client pool does not open a second connection. |
+| Statement timeout | Session pooler (port 5432) and direct Postgres: one session `SET statement_timeout` (~8s) per pooled client. Port 6543 (transaction pooler) keeps `BEGIN` / `SET LOCAL` / `COMMIT` on every statement so the timeout cannot be split from the query. A non-default timeout always uses `SET LOCAL`. Profile reads are queued so the one-client pool does not open a second connection. |
 | Name search | Candidate set capped before entity/discipline joins; non-FL/NJ skip Sunbiz entity lateral |
 | Error copy | State-agnostic when DB is down — no “Florida Verify remains” on CA/TX/etc. |
 | Logs | `[db] kind=connect_timeout\|query_timeout\|capacity` plus `[verify] search failed state=…` |
