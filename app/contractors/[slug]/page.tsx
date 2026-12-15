@@ -253,7 +253,9 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   // The Ask fetch starts now and is awaited after the database session so its
   // 1500ms timeout never holds the only pool client.
   const publicStatePromise = claimProfile ? getPublicContractorState(claimProfile.id) : Promise.resolve(null);
-  const loaded = await withDbSession(async () => {
+  let loaded;
+  try {
+    loaded = await withDbSession(async () => {
     // Prime Florida evidence on this client. Child sections read the request cache.
     if (isFlFull) {
       await getActivitySignalsAsync(contractor);
@@ -282,8 +284,20 @@ export default async function ContractorPage({ params, searchParams }: Props) {
         ? await loadFloridaEntityLineage(contractor.entities, { includeGlobalRelated: false })
         : null;
     return { websiteEnrichment, oshaRecords, entityLineage };
-  });
-  const publicState = await publicStatePromise;
+    });
+  } catch (sessionError) {
+    // The lookup above can succeed while this second checkout is refused.
+    // That refusal is overload. A statement timeout still propagates.
+    if (isProfileOverloadError(sessionError)) profileOverloaded();
+    throw sessionError;
+  }
+  let publicState;
+  try {
+    publicState = await publicStatePromise;
+  } catch (stateError) {
+    if (isProfileOverloadError(stateError)) profileOverloaded();
+    throw stateError;
+  }
   const businessProfile = publicState?.profile ?? null;
   const businessReplies = publicState?.replies ?? null;
   const websiteEnrichment = businessProfile ? null : loaded.websiteEnrichment;

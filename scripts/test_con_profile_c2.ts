@@ -205,6 +205,7 @@ test("only a confirmed missing profile uses notFound", () => {
   );
   assert.match(page, /return metadataAfterProfileLookupError\(error\)/);
   assert.match(page, /await withDbSession\(async \(\) =>/);
+  assert.match(page, /if \(isProfileOverloadError\(sessionError\)\) profileOverloaded\(\)/);
   assert.match(queries, /return withDbSession\(\(\) => getContractorBySlugUncached\(slug, stateSlug\)\)/);
 });
 

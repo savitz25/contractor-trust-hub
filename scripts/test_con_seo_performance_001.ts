@@ -153,7 +153,7 @@ test("the profile page primes Florida reads inside the existing session and leav
   const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
   const ask = page.indexOf("const publicStatePromise = claimProfile ? getPublicContractorState");
   const session = page.indexOf("await withDbSession(async () =>");
-  const awaited = page.indexOf("const publicState = await publicStatePromise");
+  const awaited = page.indexOf("publicState = await publicStatePromise");
   assert.ok(ask > -1 && session > ask && awaited > session);
   assert.match(page, /await getActivitySignalsAsync\(contractor\)/);
   assert.match(page, /await getConfirmedDbprPermitEvidenceForRequest\(contractor\.id\)/);
