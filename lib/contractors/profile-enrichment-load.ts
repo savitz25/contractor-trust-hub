@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import type { QueryResultRow } from "pg";
 import { queryOne } from "@/lib/db";
 import {
@@ -51,7 +52,7 @@ function fromLiveRow(row: LiveFlagRow): ProfileEnrichment {
  * the sitemap. Before migration 021 is applied, a missing table falls back
  * to the single-contractor predicate. Any other error is rethrown.
  */
-export async function getProfileEnrichment(contractorId: string): Promise<ProfileEnrichment> {
+async function loadProfileEnrichment(contractorId: string): Promise<ProfileEnrichment> {
   try {
     const row = await queryOne<CacheRow>(profileEnrichmentCacheReadSql(), [contractorId]);
     if (!row || row.enriched !== true) return { enriched: false, signals: [], contentChangedAt: null };
@@ -76,3 +77,6 @@ export async function getProfileEnrichment(contractorId: string): Promise<Profil
     return fromLiveRow(live);
   }
 }
+
+/** One enrichment read per request, shared with generateMetadata. */
+export const getProfileEnrichment = cache(loadProfileEnrichment);

@@ -1,7 +1,4 @@
 import { DbOverloadError, isDbCapacityError, type DbOverloadReason } from "@/lib/db";
-import { installProfileOverloadStatus, markProfileOverloadResponse } from "@/lib/profile-overload-status";
-
-installProfileOverloadStatus();
 
 /** Profile URL only. Overload is not a second hop and not a missing profile. */
 const PROFILE_ROUTE = "/contractors/[slug]";
@@ -25,8 +22,8 @@ function overloadReason(err: unknown): OverloadLogReason {
 
 /**
  * One structured line. The route is the profile template, not a slug or a person.
- * This does not mark the response: generateMetadata must be able to log and
- * still return noindex metadata. profileOverloaded() does the mark.
+ * Logging does not set the HTTP status. The profile document route does that
+ * from the rendered marker, because a thrown page error cannot.
  */
 export function noteProfileOverload(err: unknown, route: string = PROFILE_ROUTE): void {
   const safeRoute = route === PROFILE_ROUTE ? route : PROFILE_ROUTE;
@@ -34,12 +31,9 @@ export function noteProfileOverload(err: unknown, route: string = PROFILE_ROUTE)
 }
 
 /**
- * Stop the profile render. The HTTP status is set on this same response.
- * This does not redirect and it does not call notFound().
+ * Record profile overload and keep rendering. Callers return the marker
+ * instead of throwing. This does not redirect and it does not call notFound().
  */
-export function profileOverloaded(err?: unknown): never {
+export function profileOverloaded(err?: unknown): void {
   noteProfileOverload(err);
-  markProfileOverloadResponse();
-  if (err instanceof Error) throw err;
-  throw new Error("profile overload");
 }

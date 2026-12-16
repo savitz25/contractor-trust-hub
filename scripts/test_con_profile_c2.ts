@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { NextRequest } from "next/server";
 import type { PoolClient } from "pg";
 import {
   assertContractorExistsBeforeStreaming,
   renderContractorChildren,
 } from "../lib/contractors/profile-stream-guard";
-import { DbOverloadError, query, withDbClient } from "../lib/db";
-import { profileOverloaded } from "../lib/profile-overload";
+import { query, withDbClient } from "../lib/db";
 import { HTML_LIMITED_BOTS } from "../lib/seo/crawler-html-limit";
+import { bodyMarksProfileOverload, PROFILE_OVERLOAD_MARKER } from "../lib/seo/profile-overload-marker";
+import { profileOverloadResponse } from "../lib/seo/profile-overload-http";
+import { proxy } from "../proxy";
 import { HTML_LIMITED_BOT_UA_RE } from "next/dist/shared/lib/router/utils/html-bots";
 import type { ContractorDetail } from "../lib/contractors/types";
 import {
@@ -256,12 +259,10 @@ test("session-slot exhaustion is overload, not a missing profile", async () => {
     lines.push(args.map(String).join(" "));
   };
   try {
-    await assert.rejects(
-      () =>
-        assertContractorExistsBeforeStreaming("b1-capacity-profile", async () => {
-          throw capacity;
-        }),
-      (error: unknown) => error === capacity,
+    await assert.doesNotReject(() =>
+      assertContractorExistsBeforeStreaming("b1-capacity-profile", async () => {
+        throw capacity;
+      }),
     );
   } finally {
     console.info = original;
@@ -289,38 +290,58 @@ test("Googlebot waits for a complete head and the profile URL itself returns 503
   }
   assert.equal(configured.has("Googlebot"), true);
 
-  const http = await import("node:http");
-  const { installProfileOverloadStatus } = await import("../lib/profile-overload-status");
-  installProfileOverloadStatus();
-  const server = http.createServer(async (_req, res) => {
-    await Promise.resolve();
-    try {
-      profileOverloaded(new DbOverloadError("queue_wait"));
-    } catch {
-      res.statusCode = 500;
-      res.setHeader("cache-control", "public, max-age=60");
-      res.writeHead(500, { "content-type": "text/html; charset=utf-8" });
-      res.flushHeaders();
-      res.end("Application error");
-    }
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  const port = typeof address === "object" && address ? address.port : 0;
-  try {
-    const response = await fetch(`http://127.0.0.1:${port}/contractors/example`);
-    const text = await response.text();
-    assert.equal(response.status, 503);
-    assert.equal(response.headers.get("retry-after"), "2");
-    assert.equal(response.headers.get("cache-control"), "no-store");
-    assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
-    assert.match(text, /<meta name="robots" content="noindex, nofollow">/);
-    assert.doesNotMatch(text, /http-equiv="refresh"/i);
-    assert.doesNotMatch(text, /not found/i);
-    assert.doesNotMatch(text, /\/api\/profile-overload/);
-  } finally {
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
-  }
+  const html = profileOverloadResponse("GET", "html");
+  const head = profileOverloadResponse("HEAD", "html");
+  const text = await html.text();
+  assert.equal(html.status, 503);
+  assert.equal(head.status, 503);
+  assert.equal(html.headers.get("retry-after"), "2");
+  assert.equal(html.headers.get("cache-control"), "no-store");
+  assert.equal(html.headers.get("x-robots-tag"), "noindex, nofollow");
+  assert.equal(html.headers.get("location"), null);
+  assert.equal(head.headers.get("location"), null);
+  assert.equal(await head.text(), "");
+  assert.match(text, /<meta name="robots" content="noindex, nofollow">/);
+  assert.doesNotMatch(text, /http-equiv="refresh"/i);
+  assert.doesNotMatch(text, /not found/i);
+  assert.doesNotMatch(text, /\/api\/profile-overload/);
+  assert.equal(bodyMarksProfileOverload(text), false);
+  assert.equal(bodyMarksProfileOverload(`<span id="${PROFILE_OVERLOAD_MARKER}">${PROFILE_OVERLOAD_MARKER}</span>`), true);
+  assert.equal(bodyMarksProfileOverload("Lab Contractor 1"), false);
+
+  const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
+  const overload = readFileSync("lib/profile-overload.ts", "utf8");
+  const proxySource = readFileSync("proxy.ts", "utf8");
+  assert.match(page, /return <ProfileOverloadMarker \/>/);
+  assert.doesNotMatch(page, /profile-overload-status/);
+  assert.doesNotMatch(page, /node:http/);
+  assert.doesNotMatch(overload, /node:http/);
+  assert.doesNotMatch(overload, /ServerResponse/);
+  assert.doesNotMatch(overload, /redirect\(/);
+  assert.equal(existsSync("lib/profile-overload-status.ts"), false);
+  assert.equal(existsSync("instrumentation.ts"), false);
+  assert.match(proxySource, /matcher: \["\/:path", "\/contractors\/:slug"\]/);
+  assert.match(proxySource, /NextResponse\.redirect\(url, 308\)/);
+  assert.match(proxySource, /NextResponse\.rewrite/);
+
+  const published = proxy(new NextRequest("http://127.0.0.1/Florida"));
+  assert.equal(published.status, 308);
+  assert.match(published.headers.get("location") ?? "", /\/florida$/);
+
+  const profile = proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1"));
+  assert.equal(profile.headers.get("location"), null);
+  assert.equal(profile.status === 307 || profile.status === 308, false);
+  assert.match(profile.headers.get("x-middleware-rewrite") ?? "", /\/api\/profile-document\/lab-contractor-1$/);
+
+  const inner = proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1", {
+    headers: { "x-cth-profile-render": "1" },
+  }));
+  assert.equal(inner.headers.get("x-middleware-rewrite"), null);
+  assert.equal(inner.headers.get("location"), null);
+
+  const robots = proxy(new NextRequest("http://127.0.0.1/robots.txt"));
+  assert.equal(robots.headers.get("location"), null);
+  assert.equal(robots.headers.get("x-middleware-rewrite"), null);
 });
 
 test("the early profile guard still rethrows transient C2 database errors", async () => {

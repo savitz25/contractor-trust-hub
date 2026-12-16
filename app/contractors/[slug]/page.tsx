@@ -54,7 +54,7 @@ import { getConfirmedDbprPermitEvidenceForRequest } from "@/lib/contractors/perm
 import { dbDiagnosticCode, withDbSession } from "@/lib/db";
 import { publicProfileDbMessage } from "@/lib/public-error";
 import { isProfileOverloadError, noteProfileOverload, profileOverloaded } from "@/lib/profile-overload";
-import { markProfileOverloadResponse } from "@/lib/profile-overload-status";
+import { PROFILE_OVERLOAD_MARKER } from "@/lib/seo/profile-overload-marker";
 import {
   isSoftProfileLookupError,
   isTransientProfileDbError,
@@ -128,8 +128,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     if (isProfileOverloadError(error)) {
       noteProfileOverload(error, "/contractors/[slug]");
       // The lookup is request-cached, so this render cannot recover.
-      // Mark before returning so the profile URL is 503, not a 200 shell.
-      markProfileOverloadResponse();
+      // The page returns the overload marker. The document route turns that into 503.
       return {
         title: "Temporarily unavailable",
         robots: { index: false, follow: false },
@@ -137,6 +136,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     }
     return metadataAfterProfileLookupError(error);
   }
+}
+
+function ProfileOverloadMarker() {
+  return <span id={PROFILE_OVERLOAD_MARKER} hidden>{PROFILE_OVERLOAD_MARKER}</span>;
 }
 
 function ContractorJsonLd({
@@ -163,7 +166,10 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   try {
     contractor = await getContractorBySlug(slug);
   } catch (e) {
-    if (isProfileOverloadError(e)) profileOverloaded(e);
+    if (isProfileOverloadError(e)) {
+      profileOverloaded(e);
+      return <ProfileOverloadMarker />;
+    }
     if (isTransientProfileDbError(e) || !isSoftProfileLookupError(e)) throw e;
     console.error("[profile] lookup failed", dbDiagnosticCode(e));
     return (
@@ -299,17 +305,33 @@ export default async function ContractorPage({ params, searchParams }: Props) {
     // The lookup above can succeed while this second checkout is refused.
     // That refusal is overload. A statement timeout still propagates.
     if (isProfileOverloadError(sessionError)) profileOverloaded(sessionError);
-    throw sessionError;
+    else throw sessionError;
+    return <ProfileOverloadMarker />;
   }
   const publicState = await publicStatePromise.catch((stateError: unknown) => {
-    if (isProfileOverloadError(stateError)) profileOverloaded(stateError);
+    if (isProfileOverloadError(stateError)) {
+      profileOverloaded(stateError);
+      return PROFILE_OVERLOAD_MARKER;
+    }
     throw stateError;
   });
+  if (typeof publicState === "string") return <ProfileOverloadMarker />;
   const businessProfile = publicState?.profile ?? null;
   const businessReplies = publicState?.replies ?? null;
   const websiteEnrichment = businessProfile ? null : loaded.websiteEnrichment;
   const { oshaRecords, entityLineage } = loaded;
   const claimCtaRendered = Boolean(claimProfile && (businessProfile || showClaimCta));
+
+  try {
+    await getProfileEnrichment(contractor.id);
+  } catch (enrichmentError) {
+    if (isProfileOverloadError(enrichmentError)) {
+      profileOverloaded(enrichmentError);
+      return <ProfileOverloadMarker />;
+    }
+    // generateMetadata already handled a non-overload enrichment failure.
+    // This request-cached read must not turn that into a page 500.
+  }
 
   return (
     <main
