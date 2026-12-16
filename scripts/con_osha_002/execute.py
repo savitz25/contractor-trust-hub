@@ -46,6 +46,8 @@ class MemoryConn:
         self.state_checks = {name: WIDE_STATE_CHECK for name in STATE_CHECK_NAMES}
         self.pilot_states = "CHECK ((pilot_states = 'FL,NJ'::text))"
         self.tables_present = True
+        self.lock_held = False
+        self.lock_timeout = ""
         self.force_reconcile_mismatch = False
         self.steps: list[str] = []
         self.inserted = {"matches": 0, "holds": 0, "inspections": 0, "citations": 0, "bridges": 0, "receipts": 0}
@@ -161,7 +163,15 @@ class MemoryCursor:
         checks = [self.conn.state_checks.get(name) for name in STATE_CHECK_NAMES]
         return (True, True, True, True, True, *checks, self.conn.pilot_states)
 
+    def _step_set_lock_timeout(self, params):
+        self.conn.lock_timeout = params[0] if params else ""
+        return (True,)
+
     def _step_lock(self, _params):
+        if self.conn.lock_held:
+            raise LoadError(
+                "batch advisory lock is held by another session; no rows were written and that session was not cancelled"
+            )
         return (True,)
 
     def _step_insert_batch(self, params):
@@ -597,7 +607,22 @@ def _run_write(
                 pilot = schema[9] or ""
                 if PILOT_STATES_MARK not in pilot or "CA" in pilot:
                     raise LoadError("osha_load_receipts.pilot_states is no longer FL,NJ")
-                cur.execute("-- step lock\nSELECT pg_advisory_xact_lock(hashtext(%s))", (f"con-osha-002:{state}:{expected_package_sha256}",))
+                cur.execute("-- step set_lock_timeout\nSET LOCAL lock_timeout = %s", ("5s",))
+                try:
+                    cur.execute(
+                        "-- step lock\nSELECT pg_advisory_xact_lock(hashtext(%s))",
+                        (f"con-osha-002:{state}:{expected_package_sha256}",),
+                    )
+                except LoadError:
+                    raise
+                except Exception as exc:
+                    name = type(exc).__name__
+                    text = str(exc).lower()
+                    if name == "LockNotAvailable" or "lock timeout" in text or "lock not available" in text:
+                        raise LoadError(
+                            "batch advisory lock was not acquired; no rows were written and the other session was not cancelled"
+                        ) from exc
+                    raise
                 plan = plan_aggregate(eligibility, batch_id)
                 if detail.batch_id != plan.batch_id or detail.state != eligibility.state:
                     raise LoadError("detail plan does not match the aggregate batch")

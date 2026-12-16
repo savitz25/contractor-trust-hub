@@ -469,6 +469,8 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(stored["public_activities"], "1002")
         self.assertEqual(stored["provenance"], "1001;1002")
         self.assertLess(conn.steps.index("insert_match"), conn.steps.index("insert_inspection"))
+        self.assertEqual(conn.lock_timeout, "5s")
+        self.assertLess(conn.steps.index("set_lock_timeout"), conn.steps.index("lock"))
         receipts_after_first = conn.inserted["receipts"]
         self.assertEqual(receipts_after_first, 3)
         by_dataset = {}
@@ -516,6 +518,33 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(mismatch.matches, {})
         self.assertEqual(mismatch.inspections, {})
         self.assertEqual(mismatch.citations, {})
+
+    def test_held_batch_lock_writes_nothing(self):
+        eligibility, _aggregate, _ledger, detail, _root = _plan(
+            [row(
+                osha_activity_nrs="1002",
+                published_activity_nrs="1002",
+                n_citation_items="1",
+                n_serious="1",
+            )],
+            {("ca_cslb", "100"): C1},
+            "1002,2020-01-02,Oakland,CA",
+            "1002,01002,1926.501,S,,10,,",
+            None,
+        )
+        held = MemoryConn()
+        held.lock_held = True
+        with self.assertRaises(LoadError) as caught:
+            _load(held, eligibility, detail)
+        self.assertIn("no rows were written", str(caught.exception))
+        self.assertIn("not cancelled", str(caught.exception))
+        self.assertTrue(held.rolled_back)
+        self.assertFalse(held.committed)
+        self.assertEqual(held.lock_timeout, "5s")
+        self.assertEqual(held.matches, {})
+        self.assertEqual(held.inspections, {})
+        self.assertEqual(held.citations, {})
+        self.assertEqual(held.batches, {})
 
         legacy = MemoryConn()
         legacy.state_checks = {
