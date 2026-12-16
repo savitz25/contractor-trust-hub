@@ -63,6 +63,15 @@ _VERIFY_URL = re.compile(
 )
 _TLS_MODES = {"require", "verify-ca", "verify-full"}
 FROZEN_BATCH_ID = "18e92387-5f97-4921-835b-b5825146a909"
+BATCH_LOCK_KEY = f"con-osha-002:{STATE}:{VERIFIED_B2_PACKAGE_SHA256[STATE]}"
+LOCK_HOLDERS_SQL = """
+SELECT count(*)::int
+FROM pg_locks
+WHERE locktype = 'advisory'
+  AND objsubid = 1
+  AND granted
+  AND ((classid::bigint << 32) | objid::bigint) = hashtext(%s)::bigint
+"""
 SOURCE_OBSERVED_ON = "2026-10-21"
 FL_NJ_MATCHES_EXPECTED = 10578
 FL_NJ_BRIDGES_EXPECTED = 25930
@@ -525,6 +534,8 @@ def probe_session(target: dict[str, object]) -> dict[str, object]:
                 """
             )
             row = cursor.fetchone()
+            cursor.execute(LOCK_HOLDERS_SQL, (BATCH_LOCK_KEY,))
+            holders = int(cursor.fetchone()[0])
             cursor.execute("ROLLBACK")
     except Exception as exc:
         return {
@@ -539,6 +550,7 @@ def probe_session(target: dict[str, object]) -> dict[str, object]:
     pilot_text = pilot or ""
     fl_nj_unchanged = (matches, bridges) == (FL_NJ_MATCHES_EXPECTED, FL_NJ_BRIDGES_EXPECTED)
     pilot_ok = "FL,NJ" in pilot_text and "CA" not in pilot_text
+    lock_free = holders == 0
     ready = (
         database_name == SESSION_DB
         and version_num >= 170000
@@ -548,7 +560,14 @@ def probe_session(target: dict[str, object]) -> dict[str, object]:
         and ca_matches == 0
         and ca_inspections == 0
         and ca_citations == 0
+        and lock_free
     )
+    if not lock_free:
+        error = "batch advisory lock is held; this read did not cancel the other session"
+    elif ready:
+        error = ""
+    else:
+        error = "session pooler failed a read-only readiness check"
     return {
         "session_database_connection": "READY" if ready else "STOP",
         "secure_session_connection": "PASS" if ready else "FAIL",
@@ -564,7 +583,9 @@ def probe_session(target: dict[str, object]) -> dict[str, object]:
         "ca_citation_rows": ca_citations,
         "pilot_states_fl_nj": pilot_ok,
         "migration_020_tables": tables_ready,
-        "connection_error": "" if ready else "session pooler failed a read-only readiness check",
+        "batch_lock_key": BATCH_LOCK_KEY,
+        "batch_lock_holders": holders,
+        "connection_error": error,
     }
 
 
@@ -633,6 +654,14 @@ def run_preflight(inputs: CaliforniaInputs, env_file: Path, founder: Path | None
         "fl_nj_unchanged": connection.get("fl_nj_unchanged"),
         "ca_match_rows": connection.get("ca_match_rows"),
         "ca_publication": publication,
+        "batch_lock_holders": connection.get("batch_lock_holders"),
+        "batch_lock": (
+            "free"
+            if connection.get("batch_lock_holders") == 0
+            else "unknown"
+            if connection.get("batch_lock_holders") is None
+            else "held"
+        ),
         "founder_authorization": founder_status,
         "founder_authorization_sha256": founder_sha,
         "founder_authorization_date": founder_date,

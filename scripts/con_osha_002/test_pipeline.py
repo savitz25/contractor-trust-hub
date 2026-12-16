@@ -52,6 +52,7 @@ from scripts.con_osha_002.rollback import rollback_sql
 ROOT = Path(__file__).resolve().parents[2]
 REPRO = Path(r"H:\osha-con-osha-002-g1\six-state-repro")
 G1_PACKAGE = Path(r"C:\Users\Michael.Savitsky\contractor-con-osha-002-g1\scripts\osha\package.py")
+B2_PACKAGE_PY_SHA256 = "dbf40f5f5d38ab479d2e555e5bdd8241511dbad07708459321d498142313654d"
 LINK_ROOT = Path(r"C:\TrustHub-Work\con-osha-002-dryrun-20261022\x")
 BATCH = "11111111-1111-4111-8111-111111111111"
 OTHER_BATCH = "22222222-2222-4222-8222-222222222222"
@@ -234,7 +235,13 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(sum(CERTIFIED_PUBLISHED_ACTIVITIES.values()), CERTIFIED_ACTIVITY_TOTAL)
         self.assertEqual(sum(CERTIFIED_CITATIONS.values()), CERTIFIED_CITATION_TOTAL)
         self.assertTrue(EXCLUDED_STATES.isdisjoint(SOURCE_ZIP_SHA256))
-        module = ast.parse(G1_PACKAGE.read_text(encoding="utf-8"))
+        if G1_PACKAGE.is_file():
+            source = G1_PACKAGE.read_text(encoding="utf-8")
+        else:
+            payload = (ROOT / "scripts" / "osha" / "package.py").read_bytes()
+            self.assertEqual(hashlib.sha256(payload).hexdigest(), B2_PACKAGE_PY_SHA256)
+            source = payload.decode("utf-8")
+        module = ast.parse(source)
         found = None
         for node in module.body:
             if isinstance(node, ast.Assign):

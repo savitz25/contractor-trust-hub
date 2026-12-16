@@ -6,7 +6,9 @@ import hashlib
 import inspect
 import io
 import json
+import sys
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -14,6 +16,7 @@ from unittest import mock
 from uuid import UUID
 
 from scripts.con_osha_002.ca_runner import (
+    BATCH_LOCK_KEY,
     DIRECT_HOST,
     FROZEN_BATCH_ID,
     GO_PHRASE,
@@ -26,6 +29,7 @@ from scripts.con_osha_002.ca_runner import (
     explain_connection_failure,
     main,
     parse_args,
+    probe_session,
     redact,
     rollback_plan,
     run_write,
@@ -36,6 +40,7 @@ from scripts.con_osha_002.contract import (
     CERTIFIED_CITATIONS,
     CERTIFIED_ELIGIBLE_PROFILES,
     CERTIFIED_PUBLISHED_ACTIVITIES,
+    VERIFIED_B2_PACKAGE_SHA256,
 )
 from scripts.con_osha_002.eligibility import LoadError
 from scripts.con_osha_002.execute import _run_write
@@ -271,6 +276,118 @@ class CaliforniaRunnerTests(unittest.TestCase):
         self.assertIn("execute_load(", source[source.index("def run_write"):])
         self.assertNotIn("execute_load(", source[:source.index("def run_write")])
         self.assertNotIn("direct_target_from_app_url", source)
+        sql = source[source.index("LOCK_HOLDERS_SQL"):source.index("SOURCE_OBSERVED_ON")]
+        probe = source[source.index("def probe_session"):source.index("def run_preflight")]
+        checked = sql + "\n" + probe
+        self.assertIn("BEGIN READ ONLY", checked)
+        self.assertIn("pg_locks", checked)
+        self.assertNotIn("pg_advisory_lock", checked)
+        self.assertNotIn("pg_terminate_backend", checked)
+        self.assertNotIn("pg_cancel_backend", checked)
+        for forbidden in ("INSERT ", "UPDATE ", "DELETE ", "ALTER ", "DROP "):
+            self.assertNotIn(forbidden, checked)
+
+    def test_preflight_reports_a_held_batch_lock_without_cancelling_it(self):
+        self.assertEqual(
+            BATCH_LOCK_KEY,
+            f"con-osha-002:CA:{VERIFIED_B2_PACKAGE_SHA256['CA']}",
+        )
+        held = _probe(holders=1)
+        free = _probe(holders=0)
+        self.assertEqual(held["session_database_connection"], "STOP")
+        self.assertEqual(held["batch_lock_holders"], 1)
+        self.assertIn("did not cancel", held["connection_error"])
+        self.assertNotIn("secr@t", json.dumps(held))
+        self.assertEqual(free["session_database_connection"], "READY")
+        self.assertEqual(free["batch_lock_holders"], 0)
+        self.assertEqual(free["connection_error"], "")
+        self.assertEqual(free["ca_match_rows"], 0)
+        for result in (held, free):
+            sql = "\n".join(result["executed_sql"])
+            self.assertIn("BEGIN READ ONLY", sql)
+            self.assertIn("ROLLBACK", sql)
+            self.assertIn("pg_locks", sql)
+            self.assertNotIn("pg_advisory_lock", sql)
+            self.assertNotIn("pg_terminate_backend", sql)
+            self.assertNotIn("pg_cancel_backend", sql)
+            self.assertTrue(result["closed"])
+        self.assertEqual(held["lock_params"], (BATCH_LOCK_KEY,))
+
+
+def _probe(holders: int) -> dict[str, object]:
+    connection = _FakeConnection(holders)
+    module = types.ModuleType("psycopg")
+    module.connect = lambda **_kwargs: connection
+    previous = sys.modules.get("psycopg")
+    sys.modules["psycopg"] = module
+    try:
+        result = probe_session({
+            "host": SESSION_HOST,
+            "port": SESSION_PORT,
+            "dbname": "postgres",
+            "user": SESSION_USER,
+            "password": "secr@t",
+            "sslmode": "require",
+            "ipv4": IPV4,
+        })
+    finally:
+        if previous is None:
+            sys.modules.pop("psycopg", None)
+        else:
+            sys.modules["psycopg"] = previous
+    result["executed_sql"] = [sql for sql, _params in connection.cursor_obj.calls]
+    result["lock_params"] = connection.script.get("lock_params")
+    result["closed"] = connection.closed
+    return result
+
+
+class _FakeCursor:
+    def __init__(self, script: dict[str, object]) -> None:
+        self.script = script
+        self.calls: list[tuple[str, object]] = []
+        self._row = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return False
+
+    def execute(self, sql, params=None):
+        self.calls.append((sql, params))
+        folded = " ".join(sql.split()).casefold()
+        if folded.startswith("show transaction_read_only"):
+            self._row = ("on",)
+        elif "current_database" in folded:
+            self._row = ("postgres", 170006)
+        elif "to_regclass" in folded:
+            self._row = (True, True, True, True, True, 10578, 25930, 0, 0, 0, "FL,NJ")
+        elif "from pg_locks" in folded:
+            self._row = (self.script["holders"],)
+            self.script["lock_params"] = params
+        elif folded.startswith(("rollback", "set ", "begin")):
+            self._row = None
+        else:
+            raise AssertionError(sql)
+
+    def fetchone(self):
+        return self._row
+
+
+class _FakeConnection:
+    def __init__(self, holders: int) -> None:
+        self.script: dict[str, object] = {"holders": holders}
+        self.cursor_obj = _FakeCursor(self.script)
+        self.autocommit = False
+        self.closed = False
+        self.info = type("Info", (), {"host": SESSION_HOST, "port": SESSION_PORT, "user": SESSION_USER})()
+        self.pgconn = type("Pg", (), {"ssl_in_use": True})()
+
+    def cursor(self):
+        return self.cursor_obj
+
+    def close(self):
+        self.closed = True
 
 
 if __name__ == "__main__":
