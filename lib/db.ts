@@ -231,15 +231,20 @@ const maxQueueWaitMs = () => Number(process.env.DB_MAX_QUEUE_WAIT_MS) || 8_000;
 /** Total time spent retrying a connect the pooler refused for capacity. */
 const capacityRetryBudgetMs = () => Number(process.env.DB_CAPACITY_RETRY_BUDGET_MS) || 6_000;
 
+export type DbOverloadReason = "queue_full" | "queue_wait" | "pool_refused";
+
 /** Raised locally when this instance is overloaded. Classified as capacity, never as a query fault. */
 export class DbOverloadError extends Error {
-  constructor(reason: "queue_full" | "queue_wait" | "pool_refused") {
+  readonly reason: DbOverloadReason;
+
+  constructor(reason: DbOverloadReason) {
     super(
       reason === "pool_refused"
         ? "MaxClientsInSessionMode: max clients reached in session mode"
         : `MaxClientsInSessionMode: local ${reason}`,
     );
     this.name = "DbOverloadError";
+    this.reason = reason;
   }
 }
 

@@ -53,7 +53,8 @@ import { getActivitySignalsAsync } from "@/lib/contractors/activity-signals";
 import { getConfirmedDbprPermitEvidenceForRequest } from "@/lib/contractors/permit-evidence-request";
 import { dbDiagnosticCode, withDbSession } from "@/lib/db";
 import { publicProfileDbMessage } from "@/lib/public-error";
-import { isProfileOverloadError, profileOverloaded } from "@/lib/profile-overload";
+import { isProfileOverloadError, noteProfileOverload, profileOverloaded } from "@/lib/profile-overload";
+import { markProfileOverloadResponse } from "@/lib/profile-overload-status";
 import {
   isSoftProfileLookupError,
   isTransientProfileDbError,
@@ -124,7 +125,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     const metadata = trustReportMetadata(c);
     return { ...metadata, robots: profileIndexRobots(enrichment.enriched) };
   } catch (error) {
-    if (isProfileOverloadError(error)) profileOverloaded();
+    if (isProfileOverloadError(error)) {
+      noteProfileOverload(error, "/contractors/[slug]");
+      // The lookup is request-cached, so this render cannot recover.
+      // Mark before returning so the profile URL is 503, not a 200 shell.
+      markProfileOverloadResponse();
+      return {
+        title: "Temporarily unavailable",
+        robots: { index: false, follow: false },
+      };
+    }
     return metadataAfterProfileLookupError(error);
   }
 }
@@ -153,7 +163,7 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   try {
     contractor = await getContractorBySlug(slug);
   } catch (e) {
-    if (isProfileOverloadError(e)) profileOverloaded();
+    if (isProfileOverloadError(e)) profileOverloaded(e);
     if (isTransientProfileDbError(e) || !isSoftProfileLookupError(e)) throw e;
     console.error("[profile] lookup failed", dbDiagnosticCode(e));
     return (
@@ -288,16 +298,13 @@ export default async function ContractorPage({ params, searchParams }: Props) {
   } catch (sessionError) {
     // The lookup above can succeed while this second checkout is refused.
     // That refusal is overload. A statement timeout still propagates.
-    if (isProfileOverloadError(sessionError)) profileOverloaded();
+    if (isProfileOverloadError(sessionError)) profileOverloaded(sessionError);
     throw sessionError;
   }
-  let publicState;
-  try {
-    publicState = await publicStatePromise;
-  } catch (stateError) {
-    if (isProfileOverloadError(stateError)) profileOverloaded();
+  const publicState = await publicStatePromise.catch((stateError: unknown) => {
+    if (isProfileOverloadError(stateError)) profileOverloaded(stateError);
     throw stateError;
-  }
+  });
   const businessProfile = publicState?.profile ?? null;
   const businessReplies = publicState?.replies ?? null;
   const websiteEnrichment = businessProfile ? null : loaded.websiteEnrichment;

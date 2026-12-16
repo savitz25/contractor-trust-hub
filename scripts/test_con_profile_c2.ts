@@ -6,7 +6,10 @@ import {
   assertContractorExistsBeforeStreaming,
   renderContractorChildren,
 } from "../lib/contractors/profile-stream-guard";
-import { query, withDbClient } from "../lib/db";
+import { DbOverloadError, query, withDbClient } from "../lib/db";
+import { profileOverloaded } from "../lib/profile-overload";
+import { HTML_LIMITED_BOTS } from "../lib/seo/crawler-html-limit";
+import { HTML_LIMITED_BOT_UA_RE } from "next/dist/shared/lib/router/utils/html-bots";
 import type { ContractorDetail } from "../lib/contractors/types";
 import {
   isSoftProfileLookupError,
@@ -205,7 +208,7 @@ test("only a confirmed missing profile uses notFound", () => {
   );
   assert.match(page, /return metadataAfterProfileLookupError\(error\)/);
   assert.match(page, /await withDbSession\(async \(\) =>/);
-  assert.match(page, /if \(isProfileOverloadError\(sessionError\)\) profileOverloaded\(\)/);
+  assert.match(page, /if \(isProfileOverloadError\(sessionError\)\) profileOverloaded\(sessionError\)/);
   assert.match(queries, /return withDbSession\(\(\) => getContractorBySlugUncached\(slug, stateSlug\)\)/);
 });
 
@@ -229,24 +232,95 @@ test("session-slot exhaustion is overload, not a missing profile", async () => {
   const capacity = new Error(
     "(EMAXCONNSESSION) max clients reached in session mode - max clients are limited to pool_size: 4",
   );
-  const { GET, HEAD } = await import("../app/api/profile-overload/route");
-  assert.equal((await GET()).status, 503);
-  assert.equal((await HEAD()).status, 503);
-  assert.equal((await GET()).headers.get("retry-after"), "2");
-  assert.match(await (await GET()).text(), /temporarily unavailable/);
-  assert.doesNotMatch(await (await GET()).text(), /not found/i);
-  await assert.rejects(
-    () =>
-      assertContractorExistsBeforeStreaming("b1-capacity-profile", async () => {
-        throw capacity;
-      }),
-    (error: unknown) =>
-      typeof error === "object" &&
-      error !== null &&
-      "digest" in error &&
-      String(error.digest).startsWith("NEXT_REDIRECT;") &&
-      String(error.digest).includes("/api/profile-overload"),
+  const api = await import("../app/api/profile-overload/route");
+  assert.equal((await api.GET()).status, 503);
+  assert.equal((await api.HEAD()).status, 503);
+  assert.equal((await api.GET()).headers.get("retry-after"), "2");
+  assert.equal((await api.GET()).headers.get("cache-control"), "no-store");
+  assert.equal((await api.GET()).headers.get("x-robots-tag"), "noindex, nofollow");
+  const body = await (await api.GET()).text();
+  assert.match(body, /temporarily unavailable/);
+  assert.doesNotMatch(body, /not found/i);
+  const robots = readFileSync("app/robots.ts", "utf8");
+  assert.match(robots, /disallow: \["\/api\/", "\/plan\/results"\]/);
+  const overload = readFileSync("lib/profile-overload.ts", "utf8");
+  const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
+  assert.doesNotMatch(overload, /redirect\(/);
+  assert.doesNotMatch(overload, /\/api\/profile-overload/);
+  assert.doesNotMatch(page, /http-equiv="refresh"/i);
+  assert.match(page, /robots: \{ index: false, follow: false \}/);
+  assert.match(page, /noteProfileOverload\(error, "\/contractors\/\[slug\]"\)/);
+  const lines: string[] = [];
+  const original = console.info;
+  console.info = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  try {
+    await assert.rejects(
+      () =>
+        assertContractorExistsBeforeStreaming("b1-capacity-profile", async () => {
+          throw capacity;
+        }),
+      (error: unknown) => error === capacity,
+    );
+  } finally {
+    console.info = original;
+  }
+  assert.deepEqual(lines, ["[overload] reason=capacity route=/contractors/[slug]"]);
+});
+
+test("Googlebot waits for a complete head and the profile URL itself returns 503", async () => {
+  const config = readFileSync("next.config.ts", "utf8");
+  assert.match(config, /htmlLimitedBots: HTML_LIMITED_BOTS/);
+  const limited = new RegExp(HTML_LIMITED_BOTS.source, "i");
+  assert.equal(
+    limited.test("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
+    true,
   );
+  assert.equal(limited.test("Mediapartners-Google"), true);
+  assert.equal(limited.test("Mozilla/5.0 (compatible; Bingbot/2.0; +http://www.bing.com/bingbot.htm)"), true);
+  assert.equal(
+    limited.test("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"),
+    false,
+  );
+  const configured = new Set(HTML_LIMITED_BOTS.source.split("|"));
+  for (const token of HTML_LIMITED_BOT_UA_RE.source.split("|")) {
+    assert.equal(configured.has(token), true, token);
+  }
+  assert.equal(configured.has("Googlebot"), true);
+
+  const http = await import("node:http");
+  const { installProfileOverloadStatus } = await import("../lib/profile-overload-status");
+  installProfileOverloadStatus();
+  const server = http.createServer(async (_req, res) => {
+    await Promise.resolve();
+    try {
+      profileOverloaded(new DbOverloadError("queue_wait"));
+    } catch {
+      res.statusCode = 500;
+      res.setHeader("cache-control", "public, max-age=60");
+      res.writeHead(500, { "content-type": "text/html; charset=utf-8" });
+      res.flushHeaders();
+      res.end("Application error");
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address ? address.port : 0;
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/contractors/example`);
+    const text = await response.text();
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("retry-after"), "2");
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
+    assert.match(text, /<meta name="robots" content="noindex, nofollow">/);
+    assert.doesNotMatch(text, /http-equiv="refresh"/i);
+    assert.doesNotMatch(text, /not found/i);
+    assert.doesNotMatch(text, /\/api\/profile-overload/);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
 });
 
 test("the early profile guard still rethrows transient C2 database errors", async () => {

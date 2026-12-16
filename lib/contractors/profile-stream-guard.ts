@@ -19,7 +19,7 @@ export async function assertContractorExistsBeforeStreaming(
   try {
     contractor = await lookup(slug);
   } catch (error) {
-    if (isProfileOverloadError(error)) profileOverloaded();
+    if (isProfileOverloadError(error)) profileOverloaded(error);
     if (isTransientProfileDbError(error) || !isSoftProfileLookupError(error)) {
       throw error;
     }
