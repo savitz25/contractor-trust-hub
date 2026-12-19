@@ -92,6 +92,7 @@ import { getProfileEnrichment } from "@/lib/contractors/profile-enrichment-load"
 import { profileIndexRobots } from "@/lib/contractors/profile-enrichment";
 import { isOshaDetailEnabled, isOshaProfileEnabled } from "@/lib/osha/flag";
 import { loadPublicOshaSafetyRecord } from "@/lib/osha/load-public-record";
+import { oshaLicenseQueriesForPage } from "@/lib/osha/public-record";
 
 type Props = {
   params: Promise<{ slug: string }>;
@@ -286,12 +287,15 @@ export default async function ContractorPage({ params, searchParams }: Props) {
       early.ready && early.state?.profile
         ? null
         : await loadBusinessWebsiteEnrichment(contractor.id);
+    const oshaLicenses = contractor.licenses.map((license) => ({
+      sourceSystem: license.sourceSystem,
+      externalKey: license.externalKey,
+    }));
     const oshaRecords =
-      (isFlFull || isNj) && isOshaProfileEnabled()
+      isOshaProfileEnabled() && oshaLicenseQueriesForPage(oshaLicenses).length > 0
         ? await loadPublicOshaSafetyRecord({
             contractorId: contractor.id,
-            homeState: isFlFull ? "FL" : "NJ",
-            licenseKeys: contractor.licenses.map((license) => license.externalKey),
+            licenses: oshaLicenses,
           })
         : null;
     // FL only: retain linked Sunbiz entities/officers without the optional global officer scan on SSR.

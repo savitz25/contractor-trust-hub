@@ -265,7 +265,8 @@ test("generation sitemap application handlers fail closed and preserve immutable
       slug text NOT NULL,
       home_state text,
       is_thin_profile boolean NOT NULL,
-      license_sources text[] NOT NULL DEFAULT ARRAY[]::text[]
+      license_sources text[] NOT NULL DEFAULT ARRAY[]::text[],
+      osha_states text[] NOT NULL DEFAULT ARRAY[]::text[]
     );
     GRANT SELECT ON public.contractors, public.licenses,
       public.contractor_enrichment_observations, public.public_contact_observations,

@@ -11,6 +11,19 @@ export type OshaKnownState = (typeof OSHA_KNOWN_STATES)[number];
 const KNOWN_STATE_SET = new Set<string>(OSHA_KNOWN_STATES);
 const DEFAULT_PUBLISHED_STATES = ["FL", "NJ"] as const;
 
+/**
+ * CON-OSHA-002-PUBLICATION-ALLOWLIST-R2 code allow-list.
+ * CA is absent. CON_OSHA_PROFILE_STATES can only narrow this list.
+ * Adding a state requires a reviewed change that cites that state's Founder publication GO.
+ */
+export const OSHA_PUBLISHABLE_STATES = ["FL", "NJ", "VA", "LA", "NV", "AZ", "TN"] as const;
+export type OshaPublishableState = (typeof OSHA_PUBLISHABLE_STATES)[number];
+const PUBLISHABLE_STATE_SET = new Set<string>(OSHA_PUBLISHABLE_STATES);
+
+export function isOshaPublishableState(state: string | null | undefined): state is OshaPublishableState {
+  return PUBLISHABLE_STATE_SET.has((state || "").trim().toUpperCase());
+}
+
 const ON = new Set(["1", "true", "yes", "on"]);
 const OFF = new Set(["0", "false", "no", "off"]);
 
@@ -35,10 +48,11 @@ export function isOshaProfileEnabled(
  * States that may render an OSHA profile. Blank stays FL and NJ.
  * Any unknown token, including MA, GA, OH, and NC, fails closed to FL and NJ.
  * A valid list always keeps the live FL and NJ pilot.
+ * A known token outside OSHA_PUBLISHABLE_STATES, today only CA, is ignored.
  */
 export function oshaPublishedStates(
   env: Record<string, string | undefined> = process.env,
-): readonly OshaKnownState[] {
+): readonly OshaPublishableState[] {
   const raw = env[OSHA_PROFILE_STATES_FLAG];
   if (raw == null || raw.trim() === "") return DEFAULT_PUBLISHED_STATES;
   const tokens = raw.split(",").map((token) => token.trim().toUpperCase()).filter(Boolean);
@@ -46,7 +60,9 @@ export function oshaPublishedStates(
     return DEFAULT_PUBLISHED_STATES;
   }
   const allowed = new Set<string>(tokens);
-  return OSHA_KNOWN_STATES.filter((state) => state === "FL" || state === "NJ" || allowed.has(state));
+  return OSHA_PUBLISHABLE_STATES.filter(
+    (state) => state === "FL" || state === "NJ" || allowed.has(state),
+  );
 }
 
 /** Detail data has its own rollout gate and is disabled unless explicitly enabled. */

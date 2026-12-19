@@ -249,10 +249,11 @@ test("detail feature flag defaults off and only enables on an explicit on value"
   assert.equal(isOshaDetailEnabled({ CON_OSHA_001B_DETAIL: "invalid" }), false);
   const loader = readFileSync("lib/osha/load-inspection-details.ts", "utf8") as string;
   const route = readFileSync("app/api/contractors/[contractorId]/osha-details/route.ts", "utf8") as string;
-  assert.match(loader, /if \(!isOshaDetailEnabled\(\)\)/);
+  assert.match(loader, /if \(!isOshaDetailEnabled\(env\)\)/);
+  assert.doesNotMatch(loader, /if \(!isOshaDetailEnabled\(\)\)/);
   assert.match(route, /if \(!isOshaDetailEnabled\(\)\).*404/s);
   assert.match(loader, /match_tier IN \('exact', 'strong'\)/);
-  assert.match(loader, /OSHA_DETAIL_HELD_LICENSE_KEYS\.has\(`\$\{input\.state\}:\$\{input\.licenseKey\}`\)/);
+  assert.match(loader, /isOshaDetailHeld\(input\.state, input\.licenseKey\)/);
   assert.match(loader, /id = \$1::uuid AND contractor_id = \$2::uuid AND state = \$3 AND license_key = \$4/);
   assert.match(loader, /contractor_osha_match_inspections b ON b\.inspection_id = i\.id/);
   assert.match(loader, /b\.public_match_id = \$1::uuid AND b\.contractor_id = \$2::uuid/);
@@ -272,8 +273,11 @@ test("detail feature flag defaults off and only enables on an explicit on value"
 test("B2 held source mismatches keep aggregate cards but have no detail disclosure", () => {
   const recordSource = readFileSync("lib/osha/public-record.ts", "utf8") as string;
   const cardSource = readFileSync("components/contractor/OshaSafetyRecord.tsx", "utf8") as string;
-  assert.match(recordSource, /OSHA_DETAIL_HELD_LICENSE_KEYS = new Set\(\["FL:CCC1329816", "FL:CGC1519699"\]\)/);
-  assert.match(recordSource, /detailEligible: !OSHA_DETAIL_HELD_LICENSE_KEYS\.has\(`\$\{state\}:\$\{licenseKey\}`\)/);
+  assert.match(recordSource, /"FL:CCC1329816"/);
+  assert.match(recordSource, /"FL:CGC1519699"/);
+  assert.match(recordSource, /"NV:0074919"/);
+  assert.match(recordSource, /"NV:0074746"/);
+  assert.match(recordSource, /detailEligible: !isOshaDetailHeld\(state, licenseKey\)/);
   assert.match(cardSource, /detailEnabled && record\.detailEligible && contractorId/);
   const heldRecord = toPublicOshaRecord({
     id: "held-match", licenseKey: "CCC1329816", state: "FL", matchTier: "exact",

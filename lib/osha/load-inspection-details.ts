@@ -1,7 +1,7 @@
 import "server-only";
 import type { QueryResultRow } from "pg";
 import { query } from "@/lib/db";
-import { isOshaDetailEnabled } from "./flag";
+import { OSHA_PUBLISHABLE_STATES, isOshaDetailEnabled } from "./flag";
 import {
   decodeOshaInspectionCursor,
   encodeOshaInspectionCursor,
@@ -10,7 +10,7 @@ import {
 } from "./inspection-detail-adapter";
 import type { OshaCitationDetail, OshaInspectionDetail, OshaInspectionDetailsPage } from "./inspection-details";
 import { OSHA_INSPECTION_DETAILS_PAGE_SIZE } from "./inspection-details";
-import { isOshaPilotState, OSHA_DETAIL_HELD_LICENSE_KEYS } from "./public-record";
+import { isOshaDetailHeld, isOshaPilotState } from "./public-record";
 
 type MatchRow = QueryResultRow & {
   id: string; contractor_id: string; state: string; license_key: string; match_tier: string;
@@ -37,11 +37,11 @@ export async function loadPublicOshaInspectionDetails(input: {
 } = {}): Promise<OshaInspectionDetailsPage> {
   const env = deps.env ?? process.env;
   const run = deps.query ?? query;
-  if (!isOshaDetailEnabled()) throw new OshaDetailUnavailableError("weak_or_unmatched");
+  if (!isOshaDetailEnabled(env)) throw new OshaDetailUnavailableError("weak_or_unmatched");
   if (!input.contractorId || !isOshaPilotState(input.state, env) || !input.licenseKey.trim()) {
     throw new OshaDetailUnavailableError("weak_or_unmatched");
   }
-  if (OSHA_DETAIL_HELD_LICENSE_KEYS.has(`${input.state}:${input.licenseKey}`)) {
+  if (isOshaDetailHeld(input.state, input.licenseKey)) {
     throw new OshaDetailUnavailableError("weak_or_unmatched");
   }
   const cursor = decodeOshaInspectionCursor(input.cursor);
@@ -51,8 +51,9 @@ export async function loadPublicOshaInspectionDetails(input: {
        FROM contractor_osha_license_matches
       WHERE id = $1::uuid AND contractor_id = $2::uuid AND state = $3 AND license_key = $4
         AND match_tier IN ('exact', 'strong')
+        AND state = ANY($5::text[])
       LIMIT 1`,
-    [input.publicMatchId, input.contractorId, input.state, input.licenseKey],
+    [input.publicMatchId, input.contractorId, input.state, input.licenseKey, [...OSHA_PUBLISHABLE_STATES]],
   );
   const match = matches[0];
   if (!isPublicOshaDetailParentAllowed({

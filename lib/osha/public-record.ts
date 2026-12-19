@@ -2,7 +2,13 @@
  * Public OSHA view for one existing license. License-level totals only.
  * Inspection rows stay blocked until an official per-activity extract is loaded.
  */
-import { oshaPublishedStates, type OshaKnownState } from "./flag";
+import {
+  OSHA_PUBLISHABLE_STATES,
+  isOshaPublishableState,
+  oshaPublishedStates,
+  type OshaKnownState,
+  type OshaPublishableState,
+} from "./flag";
 
 export const OSHA_LEGAL_DISCLAIMER =
   "Citations are allegations by OSHA and may be contested, reduced, or withdrawn. A citation is not a final finding of violation.";
@@ -15,7 +21,62 @@ export const OSHA_REPORT_ERROR_LABEL = "Report an error";
 export const OSHA_PENALTY_LABEL = "Cited penalty (current)";
 
 export const OSHA_INSPECTION_LIST_STATUS = "blocked" as const;
-export const OSHA_DETAIL_HELD_LICENSE_KEYS = new Set(["FL:CCC1329816", "FL:CGC1519699"]);
+/** Aggregate and detail both refuse these Nevada keys. Florida held keys stay aggregate-visible. */
+export const OSHA_AGGREGATE_HELD_LICENSE_KEYS = new Set(["NV:0074919", "NV:0074746"]);
+export const OSHA_DETAIL_HELD_LICENSE_KEYS = new Set([
+  "FL:CCC1329816",
+  "FL:CGC1519699",
+  "NV:0074919",
+  "NV:0074746",
+]);
+
+export const OSHA_LICENSE_SOURCE_STATE = {
+  fl_dbpr: "FL",
+  nj_dca: "NJ",
+  la_lslbc: "LA",
+  az_roc: "AZ",
+  va_dpor: "VA",
+  nv_nscb: "NV",
+  tn_blc: "TN",
+} as const;
+
+export type OshaLicenseIdentity = {
+  sourceSystem: string | null | undefined;
+  externalKey: string | null | undefined;
+};
+
+/** ca_cslb and every unmapped source stay unpublished. home_state is not an input. */
+export function oshaStateForLicenseSource(
+  sourceSystem: string | null | undefined,
+): OshaPublishableState | null {
+  const source = (sourceSystem || "").trim().toLowerCase();
+  if (source === "ca_cslb") return null;
+  const state = OSHA_LICENSE_SOURCE_STATE[source as keyof typeof OSHA_LICENSE_SOURCE_STATE];
+  return state && isOshaPublishableState(state) ? state : null;
+}
+
+export function oshaLicenseQueriesForPage(
+  licenses: readonly OshaLicenseIdentity[],
+): Array<{ state: OshaPublishableState; licenseKey: string; sourceSystem: string }> {
+  const queries: Array<{ state: OshaPublishableState; licenseKey: string; sourceSystem: string }> = [];
+  for (const license of licenses) {
+    const state = oshaStateForLicenseSource(license.sourceSystem);
+    const licenseKey = (license.externalKey || "").trim();
+    const sourceSystem = (license.sourceSystem || "").trim().toLowerCase();
+    if (!state || !licenseKey || !sourceSystem) continue;
+    if (OSHA_AGGREGATE_HELD_LICENSE_KEYS.has(`${state}:${licenseKey}`)) continue;
+    queries.push({ state, licenseKey, sourceSystem });
+  }
+  return queries;
+}
+
+export function isOshaAggregateHeld(state: string, licenseKey: string): boolean {
+  return OSHA_AGGREGATE_HELD_LICENSE_KEYS.has(`${state.trim().toUpperCase()}:${licenseKey.trim()}`);
+}
+
+export function isOshaDetailHeld(state: string, licenseKey: string): boolean {
+  return OSHA_DETAIL_HELD_LICENSE_KEYS.has(`${state.trim().toUpperCase()}:${licenseKey.trim()}`);
+}
 
 const OSHA_STATE_NAMES = {
   FL: "Florida",
@@ -39,6 +100,7 @@ WHERE contractor_id = $1::uuid
   AND state = $2
   AND match_tier IN ('exact', 'strong')
   AND license_key = ANY($3::text[])
+  AND state = ANY($4::text[])
 ORDER BY license_key
 `.trim();
 
@@ -166,14 +228,15 @@ export function toPublicOshaRecord(
 ): OshaPublicRecord | null {
   const state = input.state.trim().toUpperCase();
   const tier = input.matchTier.trim().toLowerCase();
-  if (!isOshaPilotState(state, env) || !PUBLIC_TIERS.has(tier)) return null;
+  const licenseKey = input.licenseKey.trim();
+  if (!isOshaPilotState(state, env) || !isOshaPublishableState(state) || !PUBLIC_TIERS.has(tier)) return null;
+  if (isOshaAggregateHeld(state, licenseKey)) return null;
   const nInspections = whole(input.nInspections);
   const nCitationItems = whole(input.nCitationItems);
   const nSerious = whole(input.nSerious);
   const currentPenalty = whole(input.currentPenalty);
   const nWithFinalOrder = whole(input.nWithFinalOrder);
   const nContested = whole(input.nContested);
-  const licenseKey = input.licenseKey.trim();
   if (
     nInspections == null ||
     nCitationItems == null ||
@@ -203,7 +266,7 @@ export function toPublicOshaRecord(
     summary: formatOshaSummary(nInspections, firstOpen, lastOpen, nCitationItems, nSerious),
     penaltyLabel: OSHA_PENALTY_LABEL,
     inspectionList: OSHA_INSPECTION_LIST_STATUS,
-    detailEligible: !OSHA_DETAIL_HELD_LICENSE_KEYS.has(`${state}:${licenseKey}`),
+    detailEligible: !isOshaDetailHeld(state, licenseKey),
   };
 }
 
@@ -212,37 +275,86 @@ export type OshaQuery = <T extends Record<string, unknown>>(
   params: unknown[],
 ) => Promise<T[]>;
 
+type OshaMatchInput = {
+  contractorId: string;
+  homeState?: string | null;
+  licenseKeys?: string[];
+  licenses?: readonly OshaLicenseIdentity[];
+};
+
+function usableKeys(keys: readonly string[], state: string): string[] {
+  return [...new Set(keys.map((key) => key.trim()).filter(Boolean))]
+    .filter((key) => !isOshaAggregateHeld(state, key));
+}
+
+function mapOshaRow(
+  row: OshaSourceMatch & Record<string, unknown>,
+  env: Record<string, string | undefined>,
+): OshaPublicRecord | null {
+  return toPublicOshaRecord({
+    id: String(row.id ?? ""),
+    licenseKey: String(row.license_key ?? row.licenseKey ?? ""),
+    state: String(row.state ?? ""),
+    matchTier: String(row.match_tier ?? row.matchTier ?? ""),
+    nInspections: Number(row.n_inspections ?? row.nInspections),
+    firstOpen: readOshaDate(row.first_open ?? row.firstOpen),
+    lastOpen: readOshaDate(row.last_open ?? row.lastOpen),
+    nCitationItems: Number(row.n_citation_items ?? row.nCitationItems),
+    nSerious: Number(row.n_serious ?? row.nSerious),
+    currentPenalty: Number(row.current_penalty_amount ?? row.currentPenalty),
+    nWithFinalOrder: Number(row.n_with_final_order ?? row.nWithFinalOrder),
+    nContested: Number(row.n_contested ?? row.nContested),
+  }, env);
+}
+
 export async function loadPublicOshaMatches(
-  input: { contractorId: string; homeState: string | null; licenseKeys: string[] },
+  input: OshaMatchInput,
   deps: { enabled: boolean; query: OshaQuery; env?: Record<string, string | undefined> },
 ): Promise<{ records: OshaPublicRecord[] | null; queryCount: number }> {
   const env = deps.env ?? process.env;
   if (!deps.enabled) return { records: null, queryCount: 0 };
-  if (!isOshaPilotState(input.homeState, env)) return { records: null, queryCount: 0 };
-  const licenseKeys = [...new Set(input.licenseKeys.map((key) => key.trim()).filter(Boolean))];
-  if (!input.contractorId || licenseKeys.length === 0) return { records: null, queryCount: 0 };
-  const rows = await deps.query<OshaSourceMatch & Record<string, unknown>>(PUBLIC_OSHA_MATCH_SQL, [
-    input.contractorId,
-    input.homeState.trim().toUpperCase(),
-    licenseKeys,
-  ]);
-  const records = rows
-    .map((row) =>
-      toPublicOshaRecord({
-        id: String(row.id ?? ""),
-        licenseKey: String(row.license_key ?? row.licenseKey ?? ""),
-        state: String(row.state ?? ""),
-        matchTier: String(row.match_tier ?? row.matchTier ?? ""),
-        nInspections: Number(row.n_inspections ?? row.nInspections),
-        firstOpen: readOshaDate(row.first_open ?? row.firstOpen),
-        lastOpen: readOshaDate(row.last_open ?? row.lastOpen),
-        nCitationItems: Number(row.n_citation_items ?? row.nCitationItems),
-        nSerious: Number(row.n_serious ?? row.nSerious),
-        currentPenalty: Number(row.current_penalty_amount ?? row.currentPenalty),
-        nWithFinalOrder: Number(row.n_with_final_order ?? row.nWithFinalOrder),
-        nContested: Number(row.n_contested ?? row.nContested),
-      }, env),
-    )
-    .filter((row): row is OshaPublicRecord => row != null);
-  return { records: records.length ? records : null, queryCount: 1 };
+  if (!input.contractorId) return { records: null, queryCount: 0 };
+  const groups = input.licenses
+    ? groupedLicenseQueries(input.licenses)
+    : legacyLicenseGroup(input.homeState, input.licenseKeys ?? []);
+  const records: OshaPublicRecord[] = [];
+  let queryCount = 0;
+  for (const group of groups) {
+    if (!isOshaPilotState(group.state, env)) continue;
+    const licenseKeys = usableKeys(group.licenseKeys, group.state);
+    if (licenseKeys.length === 0) continue;
+    queryCount += 1;
+    const rows = await deps.query<OshaSourceMatch & Record<string, unknown>>(PUBLIC_OSHA_MATCH_SQL, [
+      input.contractorId,
+      group.state,
+      licenseKeys,
+      [...OSHA_PUBLISHABLE_STATES],
+    ]);
+    for (const row of rows) {
+      const record = mapOshaRow(row, env);
+      if (record) records.push(record);
+    }
+  }
+  return { records: records.length ? records : null, queryCount };
+}
+
+function legacyLicenseGroup(
+  homeState: string | null | undefined,
+  licenseKeys: readonly string[],
+): Array<{ state: string; licenseKeys: string[] }> {
+  const state = (homeState || "").trim().toUpperCase();
+  if (!state) return [];
+  return [{ state, licenseKeys: [...licenseKeys] }];
+}
+
+function groupedLicenseQueries(
+  licenses: readonly OshaLicenseIdentity[],
+): Array<{ state: string; licenseKeys: string[] }> {
+  const grouped = new Map<string, string[]>();
+  for (const query of oshaLicenseQueriesForPage(licenses)) {
+    const keys = grouped.get(query.state) ?? [];
+    keys.push(query.licenseKey);
+    grouped.set(query.state, keys);
+  }
+  return [...grouped.entries()].map(([state, licenseKeys]) => ({ state, licenseKeys }));
 }

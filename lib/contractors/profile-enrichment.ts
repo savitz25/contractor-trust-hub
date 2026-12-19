@@ -16,7 +16,7 @@
  * `profileEnrichmentRefreshSelectSql` rebuilds that table from this predicate.
  */
 import { shapeEnrichment, type EnrichmentRow } from "./enrichment-shape";
-import { isOshaProfileEnabled, oshaPublishedStates } from "@/lib/osha/flag";
+import { OSHA_PUBLISHABLE_STATES, isOshaProfileEnabled, oshaPublishedStates } from "@/lib/osha/flag";
 import { PUBLIC_REGULATORY_SQL } from "@/lib/regulatory/publication";
 
 export const PROFILE_ENRICHMENT_SIGNALS = [
@@ -164,10 +164,34 @@ export function disciplineExistsSql(): string {
   )`;
 }
 
+const PUBLISHABLE_STATE_SET = new Set<string>(OSHA_PUBLISHABLE_STATES);
+
 function sqlStateList(states: readonly string[]): string {
-  const safe = states.filter((state) => /^[A-Z]{2}$/.test(state));
+  const safe = states.filter((state) => /^[A-Z]{2}$/.test(state) && PUBLISHABLE_STATE_SET.has(state));
   if (safe.length === 0) return "FALSE";
   return `btrim(o.state) IN (${safe.map((state) => `'${state}'`).join(", ")})`;
+}
+
+const OSHA_LICENSE_SOURCE_MATCH_SQL = `(
+        (l_osha.source_system = 'fl_dbpr' AND btrim(o.state) = 'FL')
+        OR (l_osha.source_system = 'nj_dca' AND btrim(o.state) = 'NJ')
+        OR (l_osha.source_system = 'la_lslbc' AND btrim(o.state) = 'LA')
+        OR (l_osha.source_system = 'az_roc' AND btrim(o.state) = 'AZ')
+        OR (l_osha.source_system = 'va_dpor' AND btrim(o.state) = 'VA')
+        OR (l_osha.source_system = 'nv_nscb' AND btrim(o.state) = 'NV')
+        OR (l_osha.source_system = 'tn_blc' AND btrim(o.state) = 'TN')
+      )`;
+
+const OSHA_NV_HELD_KEYS_SQL = `NOT (btrim(o.state) = 'NV' AND btrim(o.license_key) IN ('0074919', '0074746'))`;
+
+function oshaLicenseMatchSql(contractorIdExpr: string): string {
+  return `EXISTS (
+        SELECT 1 FROM licenses l_osha
+        WHERE l_osha.contractor_id = ${contractorIdExpr}
+          AND l_osha.external_key = o.license_key
+          AND ${OSHA_LICENSE_SOURCE_MATCH_SQL}
+      )
+      AND ${OSHA_NV_HELD_KEYS_SQL}`;
 }
 
 /** Present only when the OSHA profile section is enabled. */
@@ -177,11 +201,7 @@ export function oshaExistsSql(states: readonly string[] = oshaPublishedStates())
     WHERE o.contractor_id = c.id
       AND o.match_tier IN ('exact', 'strong')
       AND ${sqlStateList(states)}
-      AND EXISTS (
-        SELECT 1 FROM licenses l_osha
-        WHERE l_osha.contractor_id = c.id
-          AND l_osha.external_key = o.license_key
-      )
+      AND ${oshaLicenseMatchSql("c.id")}
   )`;
 }
 
@@ -234,11 +254,7 @@ function contentTimestampBranches(options: EnrichmentSqlOptions = {}): string[] 
        WHERE o.contractor_id = c.id
          AND o.match_tier IN ('exact', 'strong')
          AND ${sqlStateList(options.oshaStates ?? oshaPublishedStates())}
-         AND EXISTS (
-           SELECT 1 FROM licenses l_osha_ts
-           WHERE l_osha_ts.contractor_id = c.id
-             AND l_osha_ts.external_key = o.license_key
-         )`,
+         AND ${oshaLicenseMatchSql("c.id")}`,
     );
   }
   return branches;
@@ -276,10 +292,71 @@ export function profileEnrichmentSelectSql(options: EnrichmentSqlOptions = {}): 
 /** One row from the refreshed cache. A missing row is a thin profile. */
 export function profileEnrichmentCacheReadSql(): string {
   return `
+    SELECT enriched, signals, osha_states, content_changed_at
+    FROM contractor_profile_enrichment
+    WHERE contractor_id = $1::uuid
+  `;
+}
+
+export function profileEnrichmentCacheReadSqlWithoutOshaStates(): string {
+  return `
     SELECT enriched, signals, content_changed_at
     FROM contractor_profile_enrichment
     WHERE contractor_id = $1::uuid
   `;
+}
+
+const NON_OSHA_ENRICHMENT_SIGNALS = [
+  "business_contact",
+  "public_contact",
+  "confirmed_permit",
+  "discipline",
+  "business_managed",
+] as const;
+
+function sqlTextArray(values: readonly string[]): string {
+  return `ARRAY[${values.map((value) => `'${value}'`).join(", ")}]::text[]`;
+}
+
+/**
+ * A cached osha signal counts only when its stored states intersect both the
+ * code allow-list and the current published states. Other signals still count.
+ */
+export function cachedOshaPublicationPredicate(alias: string, env: Record<string, string | undefined> = process.env): string {
+  const published = oshaPublishedStates(env).filter((state) => PUBLISHABLE_STATE_SET.has(state));
+  const states = alias === "c" ? "c.osha_states" : `${alias}.osha_states`;
+  const signals = alias === "c" ? "c.signals" : `${alias}.signals`;
+  return `(
+      NOT ('osha' = ANY(COALESCE(${signals}, ARRAY[]::text[])))
+      OR (
+        COALESCE(${states}, ARRAY[]::text[]) && ${sqlTextArray(OSHA_PUBLISHABLE_STATES)}
+        AND COALESCE(${states}, ARRAY[]::text[]) && ${sqlTextArray(published)}
+      )
+      OR COALESCE(${signals}, ARRAY[]::text[]) && ${sqlTextArray(NON_OSHA_ENRICHMENT_SIGNALS)}
+    )`;
+}
+
+export function oshaCacheStatesAllowSignal(
+  storedStates: readonly string[] | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): boolean {
+  const published = new Set<string>(oshaPublishedStates(env));
+  return (storedStates ?? []).some((state) => {
+    const token = state.trim().toUpperCase();
+    return PUBLISHABLE_STATE_SET.has(token) && published.has(token);
+  });
+}
+
+export function gateCachedOshaSignal<T extends string>(
+  signals: readonly T[],
+  storedStates: readonly string[] | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+): { signals: T[]; oshaAllowed: boolean } {
+  const oshaAllowed = signals.includes("osha" as T) && oshaCacheStatesAllowSignal(storedStates, env);
+  return {
+    oshaAllowed,
+    signals: signals.filter((signal) => signal !== "osha" || oshaAllowed),
+  };
 }
 
 /**
@@ -294,6 +371,7 @@ export function enrichedSitemapPageSql(): string {
       AND c.is_thin_profile = FALSE
       AND c.slug IS NOT NULL
       AND c.slug <> ''
+      AND ${cachedOshaPublicationPredicate("c")}
       AND (
         c.home_state = $1
         OR COALESCE(c.license_sources, ARRAY[]::text[]) && $2::text[]
@@ -312,6 +390,7 @@ export function enrichedSitemapCountSql(): string {
       AND c.is_thin_profile = FALSE
       AND c.slug IS NOT NULL
       AND c.slug <> ''
+      AND ${cachedOshaPublicationPredicate("c")}
       AND (
         c.home_state = $1
         OR COALESCE(c.license_sources, ARRAY[]::text[]) && $2::text[]
@@ -324,6 +403,7 @@ export function enrichedSitemapProbeSql(): string {
   return `EXISTS (
     SELECT 1 FROM contractor_profile_enrichment e
     WHERE e.contractor_id = c.id AND e.enriched
+      AND ${cachedOshaPublicationPredicate("e")}
   )`;
 }
 
@@ -363,11 +443,7 @@ function enrichmentSignalRowsSql(options: EnrichmentSqlOptions = {}): string {
        FROM contractor_osha_license_matches o
        WHERE o.match_tier IN ('exact', 'strong')
          AND ${sqlStateList(options.oshaStates ?? oshaPublishedStates())}
-         AND EXISTS (
-           SELECT 1 FROM licenses l_osha
-           WHERE l_osha.contractor_id = o.contractor_id
-             AND l_osha.external_key = o.license_key
-         )`,
+         AND ${oshaLicenseMatchSql("o.contractor_id")}`,
     );
   }
   return rows.join("\n    UNION ALL\n    ");
@@ -379,6 +455,18 @@ function enrichmentSignalRowsSql(options: EnrichmentSqlOptions = {}): string {
  * This statement does not read `contractors.updated_at`.
  */
 export function profileEnrichmentRefreshSelectSql(options: EnrichmentSqlOptions = {}): string {
+  const oshaEnabled = options.oshaEnabled ?? isOshaProfileEnabled();
+  const oshaStateRows = oshaEnabled
+    ? `,
+    osha_state_rows AS MATERIALIZED (
+      SELECT o.contractor_id, array_agg(DISTINCT btrim(o.state)) AS osha_states
+      FROM contractor_osha_license_matches o
+      WHERE o.match_tier IN ('exact', 'strong')
+        AND ${sqlStateList(options.oshaStates ?? oshaPublishedStates())}
+        AND ${oshaLicenseMatchSql("o.contractor_id")}
+      GROUP BY o.contractor_id
+    )`
+    : "";
   return `
     WITH signal_rows AS MATERIALIZED (
       ${enrichmentSignalRowsSql(options)}
@@ -408,7 +496,7 @@ export function profileEnrichmentRefreshSelectSql(options: EnrichmentSqlOptions 
       FROM licenses l
       JOIN enriched e ON e.contractor_id = l.contractor_id
       GROUP BY l.contractor_id
-    )
+    )${oshaStateRows}
     SELECT e.contractor_id,
            TRUE AS enriched,
            e.signals,
@@ -418,11 +506,13 @@ export function profileEnrichmentRefreshSelectSql(options: EnrichmentSqlOptions 
            c.slug,
            NULLIF(btrim(c.home_state::text), '') AS home_state,
            c.is_thin_profile,
-           COALESCE(license_sources.license_sources, ARRAY[]::text[]) AS license_sources
+           COALESCE(license_sources.license_sources, ARRAY[]::text[]) AS license_sources,
+           ${oshaEnabled ? `COALESCE(osha_state_rows.osha_states, ARRAY[]::text[])` : `ARRAY[]::text[]`} AS osha_states
     FROM enriched e
     JOIN contractors c ON c.id = e.contractor_id
     LEFT JOIN license_ts ON license_ts.contractor_id = e.contractor_id
     LEFT JOIN license_sources ON license_sources.contractor_id = e.contractor_id
+    ${oshaEnabled ? `LEFT JOIN osha_state_rows ON osha_state_rows.contractor_id = e.contractor_id` : ""}
     WHERE c.slug IS NOT NULL
       AND c.slug <> ''
   `;
@@ -445,7 +535,8 @@ export function oshaMatchRenders(input: {
   if (!input.enabled || !input.licenseKeyMatches) return false;
   if (input.matchTier !== "exact" && input.matchTier !== "strong") return false;
   const states = input.publishedStates ?? ["FL", "NJ"];
-  return states.includes(input.state.trim().toUpperCase());
+  const state = input.state.trim().toUpperCase();
+  return PUBLISHABLE_STATE_SET.has(state) && states.includes(state);
 }
 
 export function businessManagedSignal(profile: {
