@@ -17,6 +17,7 @@
  */
 import { shapeEnrichment, type EnrichmentRow } from "./enrichment-shape";
 import { OSHA_PUBLISHABLE_STATES, isOshaProfileEnabled, oshaPublishedStates } from "@/lib/osha/flag";
+import { oshaEnrichmentLicenseKeyMatchSql, oshaNvHeldExclusionSql } from "@/lib/osha/public-record";
 import { PUBLIC_REGULATORY_SQL } from "@/lib/regulatory/publication";
 
 export const PROFILE_ENRICHMENT_SIGNALS = [
@@ -182,16 +183,14 @@ const OSHA_LICENSE_SOURCE_MATCH_SQL = `(
         OR (l_osha.source_system = 'tn_blc' AND btrim(o.state) = 'TN')
       )`;
 
-const OSHA_NV_HELD_KEYS_SQL = `NOT (btrim(o.state) = 'NV' AND btrim(o.license_key) IN ('0074919', '0074746'))`;
-
 function oshaLicenseMatchSql(contractorIdExpr: string): string {
   return `EXISTS (
         SELECT 1 FROM licenses l_osha
         WHERE l_osha.contractor_id = ${contractorIdExpr}
-          AND l_osha.external_key = o.license_key
+          AND ${oshaEnrichmentLicenseKeyMatchSql()}
           AND ${OSHA_LICENSE_SOURCE_MATCH_SQL}
       )
-      AND ${OSHA_NV_HELD_KEYS_SQL}`;
+      AND ${oshaNvHeldExclusionSql()}`;
 }
 
 /** Present only when the OSHA profile section is enabled. */

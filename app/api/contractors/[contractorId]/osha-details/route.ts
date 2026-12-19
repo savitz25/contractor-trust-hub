@@ -1,6 +1,7 @@
 import { loadPublicOshaInspectionDetails } from "@/lib/osha/load-inspection-details";
 import { OshaDetailUnavailableError } from "@/lib/osha/inspection-detail-adapter";
 import { isOshaDetailEnabled } from "@/lib/osha/flag";
+import { normalizeOshaLicenseKey } from "@/lib/osha/public-record";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -20,7 +21,8 @@ export async function GET(request: Request, { params }: Props) {
   const publicMatchId = url.searchParams.get("match") ?? "";
   if (!UUID.test(publicMatchId)) return json({ error: "not_found" }, 404);
   const state = url.searchParams.get("state") ?? "";
-  const licenseKey = url.searchParams.get("license") ?? "";
+  const licenseKey = normalizeOshaLicenseKey(url.searchParams.get("license"), { state });
+  if (!licenseKey) return json({ error: "not_found" }, 404);
   try {
     return json(await loadPublicOshaInspectionDetails({
       contractorId,

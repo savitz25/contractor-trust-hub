@@ -38,6 +38,7 @@ import {
   isOshaDetailHeld,
   isOshaPilotState,
   loadPublicOshaMatches,
+  normalizeOshaLicenseKey,
   oshaLicenseQueriesForPage,
   oshaStateForLicenseSource,
   oshaStateLicenseLabel,
@@ -528,16 +529,114 @@ test("Nevada held keys are blocked on the aggregate path and Florida held keys s
   assert.equal(toPublicOshaRecord(source({ state: "FL", licenseKey: "CGC011008" }), {})?.detailEligible, true);
 });
 
+test("prefixed expansion keys query the bare OSHA key and both Nevada hold forms stay blocked", async () => {
+  const pairs = [
+    ["az_roc", "AZ", "AZ-ROC:", "344771"],
+    ["la_lslbc", "LA", "LA-LSLBC:", "60464"],
+    ["nv_nscb", "NV", "NV-NSCB:", "0082561"],
+    ["tn_blc", "TN", "TN-BLC:", "60245"],
+    ["va_dpor", "VA", "VA-DPOR:", "2701015002"],
+  ] as const;
+  for (const [sourceSystem, state, prefix, bare] of pairs) {
+    assert.equal(normalizeOshaLicenseKey(`${prefix}${bare}`, { sourceSystem }), bare);
+    assert.equal(normalizeOshaLicenseKey(bare, { sourceSystem }), bare);
+    assert.equal(normalizeOshaLicenseKey(`${prefix}${bare}`, { state }), bare);
+    assert.equal(normalizeOshaLicenseKey(`${prefix}${bare}`, { sourceSystem, state }), bare);
+    assert.equal(normalizeOshaLicenseKey(prefix, { sourceSystem }), null);
+    for (const externalKey of [`${prefix}${bare}`, bare]) {
+      const queries: string[][] = [];
+      const result = await loadPublicOshaMatches(
+        { contractorId: "c-1", licenses: [{ sourceSystem, externalKey }] },
+        {
+          enabled: true,
+          env: publishedEnv(),
+          query: async (_sql, params) => {
+            queries.push(params[2] as string[]);
+            return [matchRow(state, bare)];
+          },
+        },
+      );
+      assert.deepEqual(queries, [[bare]], `${sourceSystem} ${externalKey}`);
+      assert.equal(result.records?.[0]?.licenseKey, bare);
+    }
+  }
+  assert.equal(normalizeOshaLicenseKey("CCC1328160", { sourceSystem: "fl_dbpr" }), "CCC1328160");
+  assert.equal(normalizeOshaLicenseKey("LA-LSLBC:60464", { sourceSystem: "fl_dbpr" }), "LA-LSLBC:60464");
+  assert.equal(normalizeOshaLicenseKey("NJ-HIC:13VH09456600", { sourceSystem: "nj_dca", state: "NJ" }), "NJ-HIC:13VH09456600");
+  assert.equal(normalizeOshaLicenseKey("471202", { sourceSystem: "ca_cslb" }), null);
+  assert.equal(normalizeOshaLicenseKey("471202", { state: "CA" }), null);
+  assert.equal(normalizeOshaLicenseKey("60464", { sourceSystem: "la_lslbc", state: "FL" }), null);
+  assert.equal(normalizeOshaLicenseKey("100", { sourceSystem: "tx_tdlr" }), null);
+  assert.deepEqual(
+    oshaLicenseQueriesForPage([{ sourceSystem: "ca_cslb", externalKey: "LA-LSLBC:60464" }]),
+    [],
+  );
+
+  for (const licenseKey of ["0074919", "0074746", "NV-NSCB:0074919", "NV-NSCB:0074746"]) {
+    assert.equal(isOshaAggregateHeld("NV", licenseKey), true);
+    assert.equal(isOshaDetailHeld("NV", licenseKey), true);
+    assert.equal(toPublicOshaRecord(source({ state: "NV", licenseKey: "0074919" }), publishedEnv()), null);
+    let queries = 0;
+    const hidden = await loadPublicOshaMatches(
+      { contractorId: "c-1", licenses: [{ sourceSystem: "nv_nscb", externalKey: licenseKey }] },
+      {
+        enabled: true,
+        env: publishedEnv(),
+        query: async () => {
+          queries += 1;
+          return [matchRow("NV", "0074919")];
+        },
+      },
+    );
+    assert.equal(queries, 0, licenseKey);
+    assert.equal(hidden.records, null);
+  }
+
+  const card = read("components/contractor/OshaSafetyRecord.tsx");
+  assert.match(card, /license=\$\{encodeURIComponent\(record\.licenseKey \?\? ""\)\}/);
+  assert.doesNotMatch(card, /externalKey/);
+  const louisiana = toPublicOshaRecord(source({ id: "m-la", state: "LA", licenseKey: "60464" }), publishedEnv());
+  assert.equal(louisiana?.licenseKey, "60464");
+  assert.equal(louisiana?.detailEligible, true);
+
+  const refresh = profileEnrichmentRefreshSelectSql({
+    oshaEnabled: true,
+    oshaStates: ["FL", "NJ", "VA", "LA", "NV", "AZ", "TN"],
+  });
+  for (const prefix of ["AZ-ROC:", "LA-LSLBC:", "NV-NSCB:", "TN-BLC:", "VA-DPOR:"]) {
+    assert.equal(refresh.includes(prefix), true, prefix);
+  }
+  assert.match(refresh, /WHEN 'fl_dbpr' THEN btrim\(l_osha\.external_key\)/);
+  assert.match(refresh, /WHEN 'nj_dca' THEN btrim\(l_osha\.external_key\)/);
+  assert.match(refresh, /WHEN 'az_roc' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'AZ-ROC:%'/);
+  assert.match(refresh, /WHEN 'la_lslbc' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'LA-LSLBC:%'/);
+  assert.match(refresh, /WHEN 'nv_nscb' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'NV-NSCB:%'/);
+  assert.match(refresh, /WHEN 'tn_blc' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'TN-BLC:%'/);
+  assert.match(refresh, /WHEN 'va_dpor' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'VA-DPOR:%'/);
+  assert.match(refresh, /ELSE NULL/);
+  assert.match(refresh, /NV-NSCB:0074919/);
+  assert.match(refresh, /NV-NSCB:0074746/);
+  assert.match(refresh, /'0074919', 'NV-NSCB:0074919', '0074746', 'NV-NSCB:0074746'/);
+  assert.doesNotMatch(refresh, /ca_cslb/);
+  assert.match(read("scripts/refresh_contractor_profile_enrichment.mjs"), /profileEnrichmentRefreshSelectSql/);
+  const loader = read("lib/osha/load-inspection-details.ts");
+  assert.ok(loader.indexOf("normalizeOshaLicenseKey(input.licenseKey") < loader.indexOf("isOshaPilotState(input.state, env)"));
+  const route = read("app/api/contractors/[contractorId]/osha-details/route.ts");
+  assert.ok(route.indexOf("normalizeOshaLicenseKey(") < route.indexOf("await loadPublicOshaInspectionDetails"));
+});
+
 test("held keys and a disabled detail env throw before the detail query", () => {
   const dir = mkdtempSync(join(tmpdir(), "osha-detail-"));
   const script = join(dir, "detail.mts");
   writeFileSync(script, `
 import { mock } from "node:test";
 let queries = 0;
+const seen = [];
 mock.module("@/lib/db", {
   namedExports: {
-    query: async () => {
+    query: async (_sql, params) => {
       queries += 1;
+      seen.push(params[3]);
       return [];
     },
   },
@@ -558,13 +657,19 @@ async function once(state, licenseKey, env) {
   }
 }
 const held = [];
-for (const [state, licenseKey] of [["NV", "0074919"], ["NV", "0074746"], ["FL", "CCC1329816"], ["FL", "CGC1519699"]]) {
+for (const [state, licenseKey] of [["NV", "0074919"], ["NV", "0074746"], ["NV", "NV-NSCB:0074919"], ["NV", "NV-NSCB:0074746"], ["FL", "CCC1329816"], ["FL", "CGC1519699"]]) {
   held.push(await once(state, licenseKey, published));
+}
+const prefixed = [];
+for (const [state, licenseKey, bare] of [["AZ", "AZ-ROC:344771", "344771"], ["LA", "LA-LSLBC:60464", "60464"], ["NV", "NV-NSCB:0082561", "0082561"], ["TN", "TN-BLC:60245", "60245"], ["VA", "VA-DPOR:2701015002", "2701015002"], ["FL", "CCC1328160", "CCC1328160"], ["NJ", "NJ-HIC:13VH09456600", "NJ-HIC:13VH09456600"]]) {
+  const before = seen.length;
+  const row = await once(state, licenseKey, published);
+  prefixed.push({ ...row, queried: seen.slice(before), bare });
 }
 const argumentOff = await once("NV", "8888888", { CON_OSHA_001B_DETAIL: "off", CON_OSHA_PROFILE_STATES: ${JSON.stringify(PUBLISHED)} });
 const argumentOn = await once("NV", "8888888", published);
 const california = await once("CA", "100", { CON_OSHA_001B_DETAIL: "1", CON_OSHA_PROFILE_STATES: "CA,VA" });
-console.log(JSON.stringify({ held, argumentOff, argumentOn, california }));
+console.log(JSON.stringify({ held, prefixed, argumentOff, argumentOn, california }));
 `);
   try {
     const result = spawnSync(
@@ -586,15 +691,21 @@ console.log(JSON.stringify({ held, argumentOff, argumentOn, california }));
     assert.ok(line);
     const parsed = JSON.parse(line) as {
       held: Array<{ threw: boolean; reason: string; queries: number }>;
+      prefixed: Array<{ threw: boolean; queries: number; queried: string[]; bare: string }>;
       argumentOff: { threw: boolean; reason: string; queries: number };
       argumentOn: { threw: boolean; queries: number };
       california: { threw: boolean; queries: number };
     };
-    assert.equal(parsed.held.length, 4);
+    assert.equal(parsed.held.length, 6);
     for (const row of parsed.held) {
       assert.equal(row.threw, true);
       assert.equal(row.reason, "weak_or_unmatched");
       assert.equal(row.queries, 0);
+    }
+    assert.equal(parsed.prefixed.length, 7);
+    for (const row of parsed.prefixed) {
+      assert.equal(row.queries, 1);
+      assert.deepEqual(row.queried, [row.bare]);
     }
     assert.equal(parsed.argumentOff.threw, true);
     assert.equal(parsed.argumentOff.reason, "weak_or_unmatched");

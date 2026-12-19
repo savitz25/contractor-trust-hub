@@ -40,6 +40,19 @@ export const OSHA_LICENSE_SOURCE_STATE = {
   tn_blc: "TN",
 } as const;
 
+/** Exact source prefix stored on licenses.external_key. OSHA license_key stays bare. */
+export const OSHA_LICENSE_KEY_PREFIX_BY_SOURCE = {
+  az_roc: "AZ-ROC:",
+  la_lslbc: "LA-LSLBC:",
+  nv_nscb: "NV-NSCB:",
+  tn_blc: "TN-BLC:",
+  va_dpor: "VA-DPOR:",
+} as const;
+
+const OSHA_EXACT_LICENSE_SOURCES = new Set(["fl_dbpr", "nj_dca"]);
+
+export const OSHA_NV_HELD_BARE_KEYS = ["0074919", "0074746"] as const;
+
 export type OshaLicenseIdentity = {
   sourceSystem: string | null | undefined;
   externalKey: string | null | undefined;
@@ -55,27 +68,92 @@ export function oshaStateForLicenseSource(
   return state && isOshaPublishableState(state) ? state : null;
 }
 
+function oshaPrefixForState(state: string): string | null {
+  for (const [source, prefix] of Object.entries(OSHA_LICENSE_KEY_PREFIX_BY_SOURCE)) {
+    const mapped = OSHA_LICENSE_SOURCE_STATE[source as keyof typeof OSHA_LICENSE_SOURCE_STATE];
+    if (mapped === state) return prefix;
+  }
+  return null;
+}
+
+/**
+ * Bare OSHA license_key. Strips AZ-ROC:, LA-LSLBC:, NV-NSCB:, TN-BLC:, and
+ * VA-DPOR: when that source or state owns the prefix. Florida and New Jersey
+ * stay exact. California and unmapped sources are rejected.
+ */
+export function normalizeOshaLicenseKey(
+  licenseKey: string | null | undefined,
+  identity: { sourceSystem?: string | null; state?: string | null } = {},
+): string | null {
+  const raw = (licenseKey ?? "").trim();
+  if (!raw) return null;
+  const source = (identity.sourceSystem ?? "").trim().toLowerCase();
+  const state = (identity.state ?? "").trim().toUpperCase();
+  if (source === "ca_cslb" || state === "CA") return null;
+  if (source && oshaStateForLicenseSource(source) === null && !OSHA_EXACT_LICENSE_SOURCES.has(source)) return null;
+  const sourceState = source ? OSHA_LICENSE_SOURCE_STATE[source as keyof typeof OSHA_LICENSE_SOURCE_STATE] : undefined;
+  if (source && !sourceState) return null;
+  if (state && sourceState && state !== sourceState) return null;
+  if (state && !sourceState && state !== "FL" && state !== "NJ" && !oshaPrefixForState(state)) return null;
+  if (!source && !state) return null;
+  const prefix = (source ? OSHA_LICENSE_KEY_PREFIX_BY_SOURCE[source as keyof typeof OSHA_LICENSE_KEY_PREFIX_BY_SOURCE] : undefined)
+    ?? (state ? oshaPrefixForState(state) : null);
+  if (!prefix) return raw;
+  if (!raw.startsWith(prefix)) return raw;
+  const bare = raw.slice(prefix.length).trim();
+  return bare || null;
+}
+
+export function oshaNormalizedLicenseKeySql(): string {
+  const branches = [
+    "WHEN 'fl_dbpr' THEN btrim(l_osha.external_key)",
+    "WHEN 'nj_dca' THEN btrim(l_osha.external_key)",
+  ];
+  for (const [source, prefix] of Object.entries(OSHA_LICENSE_KEY_PREFIX_BY_SOURCE)) {
+    const start = prefix.length + 1;
+    branches.push(
+      `WHEN '${source}' THEN CASE WHEN btrim(l_osha.external_key) LIKE '${prefix}%' THEN btrim(substr(btrim(l_osha.external_key), ${start})) ELSE btrim(l_osha.external_key) END`,
+    );
+  }
+  return `CASE btrim(l_osha.source_system)\n        ${branches.join("\n        ")}\n        ELSE NULL\n      END`;
+}
+
+export function oshaEnrichmentLicenseKeyMatchSql(): string {
+  return `${oshaNormalizedLicenseKeySql()} = btrim(o.license_key)`;
+}
+
+export function oshaNvHeldExclusionSql(): string {
+  const forms = OSHA_NV_HELD_BARE_KEYS.flatMap((key) => [key, `NV-NSCB:${key}`]);
+  return `NOT (btrim(o.state) = 'NV' AND btrim(o.license_key) IN (${forms.map((key) => `'${key}'`).join(", ")}))`;
+}
+
 export function oshaLicenseQueriesForPage(
   licenses: readonly OshaLicenseIdentity[],
 ): Array<{ state: OshaPublishableState; licenseKey: string; sourceSystem: string }> {
   const queries: Array<{ state: OshaPublishableState; licenseKey: string; sourceSystem: string }> = [];
   for (const license of licenses) {
-    const state = oshaStateForLicenseSource(license.sourceSystem);
-    const licenseKey = (license.externalKey || "").trim();
     const sourceSystem = (license.sourceSystem || "").trim().toLowerCase();
+    const state = oshaStateForLicenseSource(sourceSystem);
+    const licenseKey = normalizeOshaLicenseKey(license.externalKey, { sourceSystem, state });
     if (!state || !licenseKey || !sourceSystem) continue;
-    if (OSHA_AGGREGATE_HELD_LICENSE_KEYS.has(`${state}:${licenseKey}`)) continue;
+    if (isOshaAggregateHeld(state, licenseKey)) continue;
     queries.push({ state, licenseKey, sourceSystem });
   }
   return queries;
 }
 
+function heldLicenseKey(state: string, licenseKey: string): string {
+  return normalizeOshaLicenseKey(licenseKey, { state }) ?? licenseKey.trim();
+}
+
 export function isOshaAggregateHeld(state: string, licenseKey: string): boolean {
-  return OSHA_AGGREGATE_HELD_LICENSE_KEYS.has(`${state.trim().toUpperCase()}:${licenseKey.trim()}`);
+  const normalizedState = state.trim().toUpperCase();
+  return OSHA_AGGREGATE_HELD_LICENSE_KEYS.has(`${normalizedState}:${heldLicenseKey(normalizedState, licenseKey)}`);
 }
 
 export function isOshaDetailHeld(state: string, licenseKey: string): boolean {
-  return OSHA_DETAIL_HELD_LICENSE_KEYS.has(`${state.trim().toUpperCase()}:${licenseKey.trim()}`);
+  const normalizedState = state.trim().toUpperCase();
+  return OSHA_DETAIL_HELD_LICENSE_KEYS.has(`${normalizedState}:${heldLicenseKey(normalizedState, licenseKey)}`);
 }
 
 const OSHA_STATE_NAMES = {
@@ -283,8 +361,10 @@ type OshaMatchInput = {
 };
 
 function usableKeys(keys: readonly string[], state: string): string[] {
-  return [...new Set(keys.map((key) => key.trim()).filter(Boolean))]
-    .filter((key) => !isOshaAggregateHeld(state, key));
+  const normalized = keys
+    .map((key) => normalizeOshaLicenseKey(key, { state }))
+    .filter((key): key is string => Boolean(key));
+  return [...new Set(normalized)].filter((key) => !isOshaAggregateHeld(state, key));
 }
 
 function mapOshaRow(
