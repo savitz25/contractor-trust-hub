@@ -827,11 +827,25 @@ test("the enrichment refresh refuses an unintended state list before it connects
   assert.match(dry.body.reason, /pass --apply/);
   assert.deepEqual(dry.body.oshaStates, ["FL", "NJ"]);
   const sentinel = "postgresql://offline-refresh-must-not-connect.invalid/postgres";
+  const optedIn = "FL,NJ,LA,VA,TN,NV,AZ,CA";
+  const allowed = run(["--apply", "--states", optedIn], { ...clean, CON_OSHA_PROFILE_STATES: optedIn }, null);
+  assert.equal(allowed.status, 2);
+  assert.equal(allowed.body.reason, "no-database-url");
+  assert.deepEqual(allowed.body.oshaStates, ["FL", "NJ", "CA", "VA", "LA", "NV", "AZ", "TN"]);
   const refused = run(["--apply", "--states", "CA,FL,NJ"], { ...clean, DATABASE_URL: sentinel }, "CON_OSHA_PROFILE_STATES=FL,NJ\n");
   assert.equal(refused.status, 2);
-  assert.equal(refused.body.reason, "ca-excluded");
+  assert.equal(refused.body.reason, "unintended-state-list");
+  assert.deepEqual(refused.body.oshaStates, ["FL", "NJ"]);
   assert.equal(JSON.stringify(refused.body).includes("postgresql"), false);
   assert.equal(JSON.stringify(refused.body).includes("offline-refresh-must-not-connect"), false);
+  const omitted = run(
+    ["--apply", "--states", optedIn],
+    { ...clean, CON_OSHA_PROFILE_STATES: "FL,NJ,LA,VA,TN,NV,AZ" },
+    null,
+  );
+  assert.equal(omitted.status, 2);
+  assert.equal(omitted.body.reason, "unintended-state-list");
+  assert.deepEqual(omitted.body.oshaStates, [...CANONICAL]);
   const mismatch = run(
     ["--apply", "--states", "FL,NJ,VA"],
     { ...clean, CON_OSHA_PROFILE_STATES: "TN" },

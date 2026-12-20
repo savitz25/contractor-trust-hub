@@ -9,8 +9,8 @@
  * CON_OSHA_001_PROFILE, CON_OSHA_PROFILE_STATES, and REGULATORY_PUBLICATION_GATE_V1
  * are read from the process environment and from .env.local, the same two
  * sources. --apply also requires --states. The effective allow-list must equal
- * that intended list. CA is refused. This script writes production only when
- * --apply passes those checks.
+ * that intended list. CA is included only when both lists include CA.
+ * This script writes production only when --apply passes those checks.
  */
 import fs from "node:fs";
 import pg from "pg";
@@ -77,7 +77,6 @@ const intendedPublished = intendedRaw
 let refusal = null;
 if (sourcesDisagree) refusal = "state-list-source-mismatch";
 else if (apply && !intendedRaw) refusal = "missing-intended-states";
-else if (apply && (sourceTokens.includes("CA") || intendedTokens.includes("CA"))) refusal = "ca-excluded";
 else if (
   apply && (
     sourceTokens.some((token) => !knownStates.has(token))
