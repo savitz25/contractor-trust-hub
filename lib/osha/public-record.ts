@@ -33,6 +33,7 @@ export const OSHA_DETAIL_HELD_LICENSE_KEYS = new Set([
 export const OSHA_LICENSE_SOURCE_STATE = {
   fl_dbpr: "FL",
   nj_dca: "NJ",
+  ca_cslb: "CA",
   la_lslbc: "LA",
   az_roc: "AZ",
   va_dpor: "VA",
@@ -42,6 +43,7 @@ export const OSHA_LICENSE_SOURCE_STATE = {
 
 /** Exact source prefix stored on licenses.external_key. OSHA license_key stays bare. */
 export const OSHA_LICENSE_KEY_PREFIX_BY_SOURCE = {
+  ca_cslb: "CA-CSLB:",
   az_roc: "AZ-ROC:",
   la_lslbc: "LA-LSLBC:",
   nv_nscb: "NV-NSCB:",
@@ -58,12 +60,11 @@ export type OshaLicenseIdentity = {
   externalKey: string | null | undefined;
 };
 
-/** ca_cslb and every unmapped source stay unpublished. home_state is not an input. */
+/** Unmapped sources stay unpublished. home_state is not an input. */
 export function oshaStateForLicenseSource(
   sourceSystem: string | null | undefined,
 ): OshaPublishableState | null {
   const source = (sourceSystem || "").trim().toLowerCase();
-  if (source === "ca_cslb") return null;
   const state = OSHA_LICENSE_SOURCE_STATE[source as keyof typeof OSHA_LICENSE_SOURCE_STATE];
   return state && isOshaPublishableState(state) ? state : null;
 }
@@ -77,9 +78,9 @@ function oshaPrefixForState(state: string): string | null {
 }
 
 /**
- * Bare OSHA license_key. Strips AZ-ROC:, LA-LSLBC:, NV-NSCB:, TN-BLC:, and
- * VA-DPOR: when that source or state owns the prefix. Florida and New Jersey
- * stay exact. California and unmapped sources are rejected.
+ * Bare OSHA license_key. Strips AZ-ROC:, CA-CSLB:, LA-LSLBC:, NV-NSCB:,
+ * TN-BLC:, and VA-DPOR: when that source or state owns the prefix. Florida
+ * and New Jersey stay exact. Unmapped sources are rejected.
  */
 export function normalizeOshaLicenseKey(
   licenseKey: string | null | undefined,
@@ -89,7 +90,6 @@ export function normalizeOshaLicenseKey(
   if (!raw) return null;
   const source = (identity.sourceSystem ?? "").trim().toLowerCase();
   const state = (identity.state ?? "").trim().toUpperCase();
-  if (source === "ca_cslb" || state === "CA") return null;
   if (source && oshaStateForLicenseSource(source) === null && !OSHA_EXACT_LICENSE_SOURCES.has(source)) return null;
   const sourceState = source ? OSHA_LICENSE_SOURCE_STATE[source as keyof typeof OSHA_LICENSE_SOURCE_STATE] : undefined;
   if (source && !sourceState) return null;

@@ -12,11 +12,12 @@ const KNOWN_STATE_SET = new Set<string>(OSHA_KNOWN_STATES);
 const DEFAULT_PUBLISHED_STATES = ["FL", "NJ"] as const;
 
 /**
- * CON-OSHA-002-PUBLICATION-ALLOWLIST-R2 code allow-list.
- * CA is absent. CON_OSHA_PROFILE_STATES can only narrow this list.
+ * CON-OSHA-002 publication code allow-list.
+ * CON_OSHA_PROFILE_STATES can only narrow this list.
+ * CA is allow-listed and stays unpublished until that env var includes CA.
  * Adding a state requires a reviewed change that cites that state's Founder publication GO.
  */
-export const OSHA_PUBLISHABLE_STATES = ["FL", "NJ", "VA", "LA", "NV", "AZ", "TN"] as const;
+export const OSHA_PUBLISHABLE_STATES = ["FL", "NJ", "CA", "VA", "LA", "NV", "AZ", "TN"] as const;
 export type OshaPublishableState = (typeof OSHA_PUBLISHABLE_STATES)[number];
 const PUBLISHABLE_STATE_SET = new Set<string>(OSHA_PUBLISHABLE_STATES);
 
@@ -48,7 +49,8 @@ export function isOshaProfileEnabled(
  * States that may render an OSHA profile. Blank stays FL and NJ.
  * Any unknown token, including MA, GA, OH, and NC, fails closed to FL and NJ.
  * A valid list always keeps the live FL and NJ pilot.
- * A known token outside OSHA_PUBLISHABLE_STATES, today only CA, is ignored.
+ * A known token outside OSHA_PUBLISHABLE_STATES is ignored.
+ * CA publishes only when the env list includes CA.
  */
 export function oshaPublishedStates(
   env: Record<string, string | undefined> = process.env,

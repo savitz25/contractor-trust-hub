@@ -1,7 +1,7 @@
 /**
  * CON-OSHA-002 publication allow-list. Default remains Florida and New Jersey.
- * California is known and permanently unpublished. License state comes from
- * source_system, not from home_state.
+ * California is known and stays unpublished unless CON_OSHA_PROFILE_STATES
+ * includes CA. License state comes from source_system, not from home_state.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -48,7 +48,8 @@ import {
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (path: string) => readFileSync(join(root, path), "utf8");
-const EXPANSION = ["VA", "LA", "NV", "AZ", "TN"] as const;
+const EXPANSION = ["CA", "VA", "LA", "NV", "AZ", "TN"] as const;
+const PUBLISHABLE = ["FL", "NJ", "CA", "VA", "LA", "NV", "AZ", "TN"] as const;
 const PUBLISHED = "FL,NJ,VA,LA,NV,AZ,TN";
 const CANONICAL = ["FL", "NJ", "VA", "LA", "NV", "AZ", "TN"] as const;
 const HOME_STATES = ["VA", "NV", "TN", "CA", null, undefined] as const;
@@ -81,14 +82,14 @@ function publishedEnv(raw = PUBLISHED) {
 test("publication allow-list defaults to Florida and New Jersey", () => {
   assert.deepEqual([...oshaPublishedStates({})], ["FL", "NJ"]);
   assert.deepEqual([...oshaPublishedStates({ [OSHA_PROFILE_STATES_FLAG]: "  " })], ["FL", "NJ"]);
-  assert.deepEqual([...OSHA_PUBLISHABLE_STATES], [...CANONICAL]);
-  assert.equal(isOshaPublishableState("CA"), false);
+  assert.deepEqual([...OSHA_PUBLISHABLE_STATES], [...PUBLISHABLE]);
+  assert.equal(isOshaPublishableState("CA"), true);
   assert.equal(isOshaPilotState("FL", {}), true);
   assert.equal(isOshaPilotState("CA", {}), false);
   assert.equal(isOshaPilotState("TX", {}), false);
 });
 
-test("each publishable expansion state can be added and California cannot", () => {
+test("each publishable state can be added and California stays out when the env omits CA", () => {
   for (const state of EXPANSION) {
     assert.deepEqual(
       [...oshaPublishedStates({ [OSHA_PROFILE_STATES_FLAG]: state })],
@@ -96,12 +97,12 @@ test("each publishable expansion state can be added and California cannot", () =
     );
     assert.equal(isOshaPilotState(state, { [OSHA_PROFILE_STATES_FLAG]: state }), true);
   }
-  assert.deepEqual([...oshaPublishedStates({ [OSHA_PROFILE_STATES_FLAG]: "CA" })], ["FL", "NJ"]);
-  assert.equal(isOshaPilotState("CA", { [OSHA_PROFILE_STATES_FLAG]: "CA" }), false);
+  assert.equal(isOshaPilotState("CA", publishedEnv()), false);
+  assert.deepEqual([...oshaPublishedStates(publishedEnv())], [...CANONICAL]);
   assert.equal(isOshaPilotState("VA", { [OSHA_PROFILE_STATES_FLAG]: "CA,VA" }), true);
   assert.deepEqual(
     [...oshaPublishedStates({ [OSHA_PROFILE_STATES_FLAG]: "CA,VA,LA,NV,AZ,TN" })],
-    [...CANONICAL],
+    [...PUBLISHABLE],
   );
   assert.deepEqual(
     [...oshaPublishedStates({ [OSHA_PROFILE_STATES_FLAG]: "TN,AZ,NV,LA,VA,NJ,FL" })],
@@ -129,7 +130,7 @@ test("profile and detail flags stay independent of the state list", () => {
   assert.equal(isOshaDetailEnabled({ [OSHA_PROFILE_FLAG]: "1", [OSHA_PROFILE_STATES_FLAG]: "CA" }), false);
 });
 
-test("default read path does not query an expansion state or California", async () => {
+test("default read path does not query California unless the env lists CA", async () => {
   let queries = 0;
   const hidden = await loadPublicOshaMatches(
     { contractorId: "c-1", homeState: "CA", licenseKeys: ["100"] },
@@ -143,17 +144,39 @@ test("default read path does not query an expansion state or California", async 
     { enabled: true, env: { [OSHA_PROFILE_STATES_FLAG]: "CA,OH" }, query: async () => { queries += 1; return []; } },
   );
   assert.equal(closed.queryCount, 0);
-  const californiaLicense = await loadPublicOshaMatches(
+  const omitted = await loadPublicOshaMatches(
     {
       contractorId: "c-1",
       homeState: "CA",
-      licenses: [{ sourceSystem: "ca_cslb", externalKey: "100" }],
+      licenses: [{ sourceSystem: "ca_cslb", externalKey: "CA-CSLB:1000379" }],
     },
-    { enabled: true, env: publishedEnv("CA,VA"), query: async () => { queries += 1; return [matchRow("CA", "100")]; } },
+    { enabled: true, env: publishedEnv(), query: async () => { queries += 1; return [matchRow("CA", "1000379")]; } },
   );
-  assert.equal(californiaLicense.queryCount, 0);
+  assert.equal(omitted.queryCount, 0);
   assert.equal(queries, 0);
-  assert.equal(oshaStateForLicenseSource("ca_cslb"), null);
+  const seen: string[] = [];
+  const authorized = await loadPublicOshaMatches(
+    {
+      contractorId: "c-1",
+      homeState: "FL",
+      licenses: [{ sourceSystem: "ca_cslb", externalKey: "CA-CSLB:1000379" }],
+    },
+    {
+      enabled: true,
+      env: publishedEnv("CA,VA"),
+      query: async (_sql, params) => {
+        queries += 1;
+        seen.push(`${String(params[1])}:${(params[2] as string[]).join(",")}`);
+        assert.deepEqual(params[3], [...PUBLISHABLE]);
+        return [matchRow("CA", "1000379")];
+      },
+    },
+  );
+  assert.equal(authorized.queryCount, 1);
+  assert.equal(queries, 1);
+  assert.deepEqual(seen, ["CA:1000379"]);
+  assert.equal(authorized.records?.[0]?.licenseKey, "1000379");
+  assert.equal(oshaStateForLicenseSource("ca_cslb"), "CA");
 });
 
 test("an allowed expansion state reaches the existing aggregate query", async () => {
@@ -165,7 +188,7 @@ test("an allowed expansion state reaches the existing aggregate query", async ()
       env: { [OSHA_PROFILE_STATES_FLAG]: "VA" },
       query: async (_sql, params) => {
         state = String(params[1]);
-        assert.deepEqual(params[3], [...CANONICAL]);
+        assert.deepEqual(params[3], [...PUBLISHABLE]);
         return [matchRow("VA", "2705")];
       },
     },
@@ -187,7 +210,7 @@ test("detail query stays behind the publication allow-list and honors the loader
   assert.doesNotMatch(loader, /\["FL", "NJ"\]\.includes\(input\.state\)/);
   assert.match(loader, /state = ANY\(\$5::text\[\]\)/);
   assert.equal(isOshaPilotState("CA", {}), false);
-  assert.equal(isOshaPilotState("CA", { [OSHA_PROFILE_STATES_FLAG]: "CA" }), false);
+  assert.equal(isOshaPilotState("CA", { [OSHA_PROFILE_STATES_FLAG]: "CA" }), true);
   assert.equal(isOshaPilotState("FL", { [OSHA_PROFILE_STATES_FLAG]: "CA" }), true);
   assert.equal(isOshaDetailEnabled({ [OSHA_DETAIL_FLAG]: "off", [OSHA_PROFILE_STATES_FLAG]: "CA" }), false);
   assert.equal(isOshaDetailEnabled({ [OSHA_DETAIL_FLAG]: "1" }), true);
@@ -195,7 +218,7 @@ test("detail query stays behind the publication allow-list and honors the loader
   assert.match(route, /if \(!isOshaDetailEnabled\(\)\)/);
 });
 
-test("Florida and New Jersey labels stay the same and California does not render", () => {
+test("Florida and New Jersey labels stay the same and California renders only when listed", () => {
   const florida = previewRecord("fl-exact-multi");
   const jersey = previewRecord("nj-exact-multi");
   assert.ok(florida && jersey);
@@ -216,10 +239,13 @@ test("Florida and New Jersey labels stay the same and California does not render
   assert.equal(oshaStateLicenseLabel("AZ", "123"), "Arizona license 123");
   assert.equal(oshaStateLicenseLabel("TN", "123"), "Tennessee license 123");
   assert.equal(oshaStateLicenseLabel("OH", "123"), "");
-  assert.equal(
-    toPublicOshaRecord(source({ state: "CA", licenseKey: "100" }), { [OSHA_PROFILE_STATES_FLAG]: "CA" }),
-    null,
+  assert.equal(toPublicOshaRecord(source({ state: "CA", licenseKey: "1000379" }), {}), null);
+  const california = toPublicOshaRecord(
+    source({ state: "CA", licenseKey: "1000379" }),
+    { [OSHA_PROFILE_STATES_FLAG]: "CA" },
   );
+  assert.equal(california?.state, "CA");
+  assert.equal(california?.licenseKey, "1000379");
   const virginia = toPublicOshaRecord(
     source({ state: "VA", licenseKey: "2705" }),
     { [OSHA_PROFILE_STATES_FLAG]: "VA" },
@@ -272,7 +298,7 @@ test("license source_system chooses the OSHA state and home_state does not", asy
   assert.equal(oshaStateForLicenseSource("va_dpor"), "VA");
   assert.equal(oshaStateForLicenseSource("nv_nscb"), "NV");
   assert.equal(oshaStateForLicenseSource("tn_blc"), "TN");
-  assert.equal(oshaStateForLicenseSource("ca_cslb"), null);
+  assert.equal(oshaStateForLicenseSource("ca_cslb"), "CA");
   assert.equal(oshaStateForLicenseSource("tx_tdlr"), null);
   const page = read("app/contractors/[slug]/page.tsx");
   assert.match(page, /oshaLicenseQueriesForPage\(oshaLicenses\)/);
@@ -299,7 +325,7 @@ test("license source_system chooses the OSHA state and home_state does not", asy
           query: async (_sql, params) => {
             calls.push(String(params[1]));
             assert.deepEqual(params[2], [licenseKey]);
-            assert.deepEqual(params[3], [...CANONICAL]);
+            assert.deepEqual(params[3], [...PUBLISHABLE]);
             return [matchRow(state, licenseKey)];
           },
         },
@@ -383,11 +409,16 @@ test("identical external keys stay in separate per-state queries", async () => {
     { state: "VA", keys: ["100"] },
   ]);
   assert.deepEqual(
+    oshaLicenseQueriesForPage([{ sourceSystem: "nv_nscb", externalKey: "0074919" }]),
+    [],
+  );
+  assert.deepEqual(
     oshaLicenseQueriesForPage([
       { sourceSystem: "nv_nscb", externalKey: "0074919" },
-      { sourceSystem: "ca_cslb", externalKey: "100" },
+      { sourceSystem: "nv_nscb", externalKey: "NV-NSCB:0074746" },
+      { sourceSystem: "ca_cslb", externalKey: "CA-CSLB:1000379" },
     ]),
-    [],
+    [{ state: "CA", licenseKey: "1000379", sourceSystem: "ca_cslb" }],
   );
 });
 
@@ -396,7 +427,8 @@ test("a cached osha signal requires stored states that intersect the allow-list"
   assert.equal(oshaCacheStatesAllowSignal([], full), false);
   assert.equal(oshaCacheStatesAllowSignal(null, full), false);
   assert.equal(oshaCacheStatesAllowSignal(["CA"], full), false);
-  assert.equal(oshaCacheStatesAllowSignal(["CA"], { [OSHA_PROFILE_STATES_FLAG]: "CA,VA" }), false);
+  assert.equal(oshaCacheStatesAllowSignal(["CA"], {}), false);
+  assert.equal(oshaCacheStatesAllowSignal(["CA"], { [OSHA_PROFILE_STATES_FLAG]: "CA,VA" }), true);
   assert.equal(oshaCacheStatesAllowSignal(["VA"], {}), false);
   assert.equal(oshaCacheStatesAllowSignal(["NV"], {}), false);
   assert.equal(oshaCacheStatesAllowSignal(["VA", "FL"], {}), true);
@@ -417,29 +449,35 @@ test("a cached osha signal requires stored states that intersect the allow-list"
   assert.match(page, /c\.enriched/);
   assert.match(page, /osha_states/);
   assert.match(page, /'osha'/);
-  assert.doesNotMatch(page, /'CA'/);
+  assert.match(page, /ARRAY\['FL', 'NJ', 'CA', 'VA', 'LA', 'NV', 'AZ', 'TN'\]::text\[\]/);
   const narrowed = cachedOshaPublicationPredicate("c", {});
-  assert.match(narrowed, /ARRAY\['FL', 'NJ', 'VA', 'LA', 'NV', 'AZ', 'TN'\]::text\[\]/);
+  assert.match(narrowed, /ARRAY\['FL', 'NJ', 'CA', 'VA', 'LA', 'NV', 'AZ', 'TN'\]::text\[\]/);
   assert.match(narrowed, /ARRAY\['FL', 'NJ'\]::text\[\]/);
-  assert.doesNotMatch(narrowed, /'CA'/);
   const refresh = profileEnrichmentRefreshSelectSql({
     oshaEnabled: true,
     oshaStates: ["FL", "NJ", "NV", "TN", "CA"],
   });
   assert.match(refresh, /source_system = 'fl_dbpr'/);
   assert.match(refresh, /source_system = 'nj_dca'/);
+  assert.match(refresh, /source_system = 'ca_cslb'/);
   assert.match(refresh, /source_system = 'la_lslbc'/);
   assert.match(refresh, /source_system = 'az_roc'/);
   assert.match(refresh, /source_system = 'va_dpor'/);
   assert.match(refresh, /source_system = 'nv_nscb'/);
   assert.match(refresh, /source_system = 'tn_blc'/);
-  assert.doesNotMatch(refresh, /ca_cslb/);
+  assert.match(refresh, /btrim\(o\.state\) IN \('FL', 'NJ', 'NV', 'TN', 'CA'\)/);
   assert.match(refresh, /0074919/);
   assert.match(refresh, /0074746/);
-  assert.doesNotMatch(refresh, /'CA'/);
   const californiaOnly = profileEnrichmentRefreshSelectSql({ oshaEnabled: true, oshaStates: ["CA"] });
-  assert.match(californiaOnly, /FALSE/);
-  assert.doesNotMatch(californiaOnly, /'CA'/);
+  assert.match(californiaOnly, /btrim\(o\.state\) IN \('CA'\)/);
+  assert.match(californiaOnly, /source_system = 'ca_cslb'/);
+  const omitted = profileEnrichmentRefreshSelectSql({
+    oshaEnabled: true,
+    oshaStates: ["FL", "NJ", "VA", "LA", "NV", "AZ", "TN"],
+  });
+  assert.match(omitted, /source_system = 'ca_cslb'/);
+  assert.match(omitted, /btrim\(o\.state\) IN \('FL', 'NJ', 'VA', 'LA', 'NV', 'AZ', 'TN'\)/);
+  assert.doesNotMatch(omitted, /IN \([^)]*'CA'/);
   const loader = read("lib/contractors/profile-enrichment-load.ts");
   assert.match(loader, /gateCachedOshaSignal/);
   assert.match(loader, /42703/);
@@ -563,14 +601,42 @@ test("prefixed expansion keys query the bare OSHA key and both Nevada hold forms
   assert.equal(normalizeOshaLicenseKey("CCC1328160", { sourceSystem: "fl_dbpr" }), "CCC1328160");
   assert.equal(normalizeOshaLicenseKey("LA-LSLBC:60464", { sourceSystem: "fl_dbpr" }), "LA-LSLBC:60464");
   assert.equal(normalizeOshaLicenseKey("NJ-HIC:13VH09456600", { sourceSystem: "nj_dca", state: "NJ" }), "NJ-HIC:13VH09456600");
-  assert.equal(normalizeOshaLicenseKey("471202", { sourceSystem: "ca_cslb" }), null);
-  assert.equal(normalizeOshaLicenseKey("471202", { state: "CA" }), null);
+  assert.equal(normalizeOshaLicenseKey("CA-CSLB:1000379", { sourceSystem: "ca_cslb" }), "1000379");
+  assert.equal(normalizeOshaLicenseKey("1000379", { sourceSystem: "ca_cslb" }), "1000379");
+  assert.equal(normalizeOshaLicenseKey("CA-CSLB:1000379", { state: "CA" }), "1000379");
+  assert.equal(normalizeOshaLicenseKey("CA-CSLB:1000379", { sourceSystem: "ca_cslb", state: "CA" }), "1000379");
+  assert.equal(normalizeOshaLicenseKey("CA-CSLB:", { sourceSystem: "ca_cslb" }), null);
+  assert.equal(normalizeOshaLicenseKey("471202", { sourceSystem: "ca_cslb" }), "471202");
+  assert.equal(normalizeOshaLicenseKey("471202", { state: "CA" }), "471202");
+  assert.equal(normalizeOshaLicenseKey("LA-LSLBC:60464", { sourceSystem: "ca_cslb" }), "LA-LSLBC:60464");
   assert.equal(normalizeOshaLicenseKey("60464", { sourceSystem: "la_lslbc", state: "FL" }), null);
   assert.equal(normalizeOshaLicenseKey("100", { sourceSystem: "tx_tdlr" }), null);
   assert.deepEqual(
-    oshaLicenseQueriesForPage([{ sourceSystem: "ca_cslb", externalKey: "LA-LSLBC:60464" }]),
-    [],
+    oshaLicenseQueriesForPage([{ sourceSystem: "ca_cslb", externalKey: "CA-CSLB:1000379" }]),
+    [{ state: "CA", licenseKey: "1000379", sourceSystem: "ca_cslb" }],
   );
+  const caSeen: string[][] = [];
+  const caLoaded = await loadPublicOshaMatches(
+    { contractorId: "c-1", licenses: [{ sourceSystem: "ca_cslb", externalKey: "CA-CSLB:1000379" }] },
+    {
+      enabled: true,
+      env: publishedEnv("FL,NJ,CA"),
+      query: async (_sql, params) => {
+        caSeen.push(params[2] as string[]);
+        return [matchRow("CA", "1000379")];
+      },
+    },
+  );
+  assert.deepEqual(caSeen, [["1000379"]]);
+  assert.equal(caLoaded.records?.[0]?.state, "CA");
+  assert.equal(caLoaded.records?.[0]?.licenseKey, "1000379");
+  let omittedQueries = 0;
+  const caOmitted = await loadPublicOshaMatches(
+    { contractorId: "c-1", licenses: [{ sourceSystem: "ca_cslb", externalKey: "CA-CSLB:1000379" }] },
+    { enabled: true, env: publishedEnv(), query: async () => { omittedQueries += 1; return [matchRow("CA", "1000379")]; } },
+  );
+  assert.equal(omittedQueries, 0);
+  assert.equal(caOmitted.records, null);
 
   for (const licenseKey of ["0074919", "0074746", "NV-NSCB:0074919", "NV-NSCB:0074746"]) {
     assert.equal(isOshaAggregateHeld("NV", licenseKey), true);
@@ -603,11 +669,12 @@ test("prefixed expansion keys query the bare OSHA key and both Nevada hold forms
     oshaEnabled: true,
     oshaStates: ["FL", "NJ", "VA", "LA", "NV", "AZ", "TN"],
   });
-  for (const prefix of ["AZ-ROC:", "LA-LSLBC:", "NV-NSCB:", "TN-BLC:", "VA-DPOR:"]) {
+  for (const prefix of ["AZ-ROC:", "CA-CSLB:", "LA-LSLBC:", "NV-NSCB:", "TN-BLC:", "VA-DPOR:"]) {
     assert.equal(refresh.includes(prefix), true, prefix);
   }
   assert.match(refresh, /WHEN 'fl_dbpr' THEN btrim\(l_osha\.external_key\)/);
   assert.match(refresh, /WHEN 'nj_dca' THEN btrim\(l_osha\.external_key\)/);
+  assert.match(refresh, /WHEN 'ca_cslb' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'CA-CSLB:%'/);
   assert.match(refresh, /WHEN 'az_roc' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'AZ-ROC:%'/);
   assert.match(refresh, /WHEN 'la_lslbc' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'LA-LSLBC:%'/);
   assert.match(refresh, /WHEN 'nv_nscb' THEN CASE WHEN btrim\(l_osha\.external_key\) LIKE 'NV-NSCB:%'/);
@@ -617,7 +684,9 @@ test("prefixed expansion keys query the bare OSHA key and both Nevada hold forms
   assert.match(refresh, /NV-NSCB:0074919/);
   assert.match(refresh, /NV-NSCB:0074746/);
   assert.match(refresh, /'0074919', 'NV-NSCB:0074919', '0074746', 'NV-NSCB:0074746'/);
-  assert.doesNotMatch(refresh, /ca_cslb/);
+  assert.match(refresh, /source_system = 'ca_cslb'/);
+  assert.match(refresh, /btrim\(o\.state\) IN \('FL', 'NJ', 'VA', 'LA', 'NV', 'AZ', 'TN'\)/);
+  assert.doesNotMatch(refresh, /IN \([^)]*'CA'/);
   assert.match(read("scripts/refresh_contractor_profile_enrichment.mjs"), /profileEnrichmentRefreshSelectSql/);
   const loader = read("lib/osha/load-inspection-details.ts");
   assert.ok(loader.indexOf("normalizeOshaLicenseKey(input.licenseKey") < loader.indexOf("isOshaPilotState(input.state, env)"));
@@ -668,8 +737,11 @@ for (const [state, licenseKey, bare] of [["AZ", "AZ-ROC:344771", "344771"], ["LA
 }
 const argumentOff = await once("NV", "8888888", { CON_OSHA_001B_DETAIL: "off", CON_OSHA_PROFILE_STATES: ${JSON.stringify(PUBLISHED)} });
 const argumentOn = await once("NV", "8888888", published);
-const california = await once("CA", "100", { CON_OSHA_001B_DETAIL: "1", CON_OSHA_PROFILE_STATES: "CA,VA" });
-console.log(JSON.stringify({ held, prefixed, argumentOff, argumentOn, california }));
+const californiaOmitted = await once("CA", "CA-CSLB:1000379", { CON_OSHA_001B_DETAIL: "1", CON_OSHA_PROFILE_STATES: "FL,NJ,VA,LA,NV,AZ,TN" });
+const includedBefore = seen.length;
+const californiaIncluded = await once("CA", "CA-CSLB:1000379", { CON_OSHA_001B_DETAIL: "1", CON_OSHA_PROFILE_STATES: "CA,VA" });
+const californiaQueried = seen.slice(includedBefore);
+console.log(JSON.stringify({ held, prefixed, argumentOff, argumentOn, californiaOmitted, californiaIncluded: { ...californiaIncluded, queried: californiaQueried } }));
 `);
   try {
     const result = spawnSync(
@@ -694,7 +766,8 @@ console.log(JSON.stringify({ held, prefixed, argumentOff, argumentOn, california
       prefixed: Array<{ threw: boolean; queries: number; queried: string[]; bare: string }>;
       argumentOff: { threw: boolean; reason: string; queries: number };
       argumentOn: { threw: boolean; queries: number };
-      california: { threw: boolean; queries: number };
+      californiaOmitted: { threw: boolean; queries: number };
+      californiaIncluded: { threw: boolean; queries: number; queried: string[] };
     };
     assert.equal(parsed.held.length, 6);
     for (const row of parsed.held) {
@@ -711,8 +784,11 @@ console.log(JSON.stringify({ held, prefixed, argumentOff, argumentOn, california
     assert.equal(parsed.argumentOff.reason, "weak_or_unmatched");
     assert.equal(parsed.argumentOff.queries, 0);
     assert.equal(parsed.argumentOn.queries, 1);
-    assert.equal(parsed.california.threw, true);
-    assert.equal(parsed.california.queries, 0);
+    assert.equal(parsed.californiaOmitted.threw, true);
+    assert.equal(parsed.californiaOmitted.queries, 0);
+    assert.equal(parsed.californiaIncluded.threw, true);
+    assert.equal(parsed.californiaIncluded.queries, 1);
+    assert.deepEqual(parsed.californiaIncluded.queried, ["1000379"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

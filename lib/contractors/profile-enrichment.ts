@@ -176,6 +176,7 @@ function sqlStateList(states: readonly string[]): string {
 const OSHA_LICENSE_SOURCE_MATCH_SQL = `(
         (l_osha.source_system = 'fl_dbpr' AND btrim(o.state) = 'FL')
         OR (l_osha.source_system = 'nj_dca' AND btrim(o.state) = 'NJ')
+        OR (l_osha.source_system = 'ca_cslb' AND btrim(o.state) = 'CA')
         OR (l_osha.source_system = 'la_lslbc' AND btrim(o.state) = 'LA')
         OR (l_osha.source_system = 'az_roc' AND btrim(o.state) = 'AZ')
         OR (l_osha.source_system = 'va_dpor' AND btrim(o.state) = 'VA')
