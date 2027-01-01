@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { activeProjectsKey } from "@/lib/my-contractor/device-partition";
 
-const PROJECTS_KEY = "cth-projects-store-v1";
 const PROPERTY_KEY = "cth-property-context";
 
 type ContinuityCard = {
@@ -28,7 +28,7 @@ export function HomeContinuity() {
 
       let hasProject = false;
       let hasWatch = false;
-      const raw = localStorage.getItem(PROJECTS_KEY);
+      const raw = localStorage.getItem(activeProjectsKey());
       if (raw) {
         const parsed = JSON.parse(raw) as {
           projects?: Array<{ id: string; title?: string; status?: string; updatedAt?: string }>;

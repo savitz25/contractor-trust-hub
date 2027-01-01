@@ -4,6 +4,7 @@ import { CompareBar } from "@/components/compare/CompareBar";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { SaveWorkPrompt } from "@/components/account/SaveWorkPrompt";
+import { MyContractorProvider } from "@/components/my-contractor/my-contractor-provider";
 import { JourneyContextChip } from "@/components/funnel/JourneyContextChip";
 import { PropertyContextChip } from "@/components/property/PropertyContextChip";
 import { PosthogRoot } from "@/components/analytics/posthog-root";
@@ -104,6 +105,7 @@ export default function RootLayout({
       >
         <PosthogRoot environment={analyticsEnvironment()} />
         <SitewideJsonLd />
+        <MyContractorProvider>
         <div className="print:hidden">
           <SiteHeader />
           <SaveWorkPrompt />
@@ -117,6 +119,7 @@ export default function RootLayout({
           <SiteFooter />
           <CompareBar />
         </div>
+        </MyContractorProvider>
       </body>
     </html>
   );

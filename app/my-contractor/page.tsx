@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Suspense } from "react";
 import { SavedContractorsClient } from "@/components/saved/SavedContractorsClient";
+import { AuthCallbackError } from "@/components/my-contractor/auth-callback-error";
+import { GuestContractorHq } from "@/components/my-contractor/guest-contractor-hq";
+import { ReturnToMyTrustHub } from "@/components/my-contractor/return-to-my-trusthub";
 import { MY_TRUSTHUB_ACCOUNT_HREF, ONE_ACCOUNT_PRESENTATION, workspaceSyncCopy } from "@/lib/my-trusthub/one-account";
 import { pageMetadata } from "@/lib/seo/page-meta";
 
@@ -23,8 +27,13 @@ const WORKSPACE = [
   { href: "/tools", label: "Decision tools", hint: "Scope Builder, Quote Analyzer, Compare bids, Pre-hire checklist, Contract Analyzer." },
 ] as const;
 
-export default function MyContractorPage() {
+export default async function MyContractorPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ auth?: string }>;
+}) {
   const sync = workspaceSyncCopy();
+  const authFailed = (await searchParams).auth === "error";
   return (
     <main className="mx-auto max-w-3xl px-4 py-10 sm:px-6 sm:py-12">
       <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">Specialist workspace</p>
@@ -33,6 +42,11 @@ export default function MyContractorPage() {
         Your contractor research in one place: saved and watched contractors, comparisons, projects and tools.
         Everything here works on this device without signing in.
       </p>
+      <AuthCallbackError failed={authFailed} />
+      <Suspense fallback={null}>
+        <ReturnToMyTrustHub />
+      </Suspense>
+      <GuestContractorHq />
 
       {ONE_ACCOUNT_PRESENTATION ? (
         <section className="mt-6 rounded-xl border border-[var(--border)] bg-white p-4" data-my-trusthub-entry="true">

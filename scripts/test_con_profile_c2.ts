@@ -320,26 +320,26 @@ test("Googlebot waits for a complete head and the profile URL itself returns 503
   assert.doesNotMatch(overload, /redirect\(/);
   assert.equal(existsSync("lib/profile-overload-status.ts"), false);
   assert.equal(existsSync("instrumentation.ts"), false);
-  assert.match(proxySource, /matcher: \["\/:path", "\/contractors\/:slug"\]/);
+  assert.match(proxySource, /api\/specialist-identity\(\?:\/\|\$\)/);
   assert.match(proxySource, /NextResponse\.redirect\(url, 308\)/);
   assert.match(proxySource, /NextResponse\.rewrite/);
 
-  const published = proxy(new NextRequest("http://127.0.0.1/Florida"));
+  const published = await proxy(new NextRequest("http://127.0.0.1/Florida"));
   assert.equal(published.status, 308);
   assert.match(published.headers.get("location") ?? "", /\/florida$/);
 
-  const profile = proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1"));
+  const profile = await proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1"));
   assert.equal(profile.headers.get("location"), null);
   assert.equal(profile.status === 307 || profile.status === 308, false);
   assert.match(profile.headers.get("x-middleware-rewrite") ?? "", /\/api\/profile-document\/lab-contractor-1$/);
 
-  const inner = proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1", {
+  const inner = await proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1", {
     headers: { "x-cth-profile-render": "1" },
   }));
   assert.equal(inner.headers.get("x-middleware-rewrite"), null);
   assert.equal(inner.headers.get("location"), null);
 
-  const robots = proxy(new NextRequest("http://127.0.0.1/robots.txt"));
+  const robots = await proxy(new NextRequest("http://127.0.0.1/robots.txt"));
   assert.equal(robots.headers.get("location"), null);
   assert.equal(robots.headers.get("x-middleware-rewrite"), null);
 });
