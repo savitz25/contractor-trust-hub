@@ -1,38 +1,63 @@
 import { NextResponse } from "next/server";
-import { createProjectOnServer } from "@/lib/projects/create-server";
+import { isOpaqueAccountId } from "@/lib/my-contractor/device-partition";
+import { createSignedInProjectId } from "@/lib/projects/create-server";
 import {
   PROJECT_CREATE_IDEMPOTENCY_HEADER,
   normalizeProjectCreateIdempotencyKey,
 } from "@/lib/projects/idempotency";
-import type { CreateProjectInput } from "@/lib/projects/types";
+import { createClientIfConfigured } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Guest-safe project create. Persistence stays on the device; this route only
- *  assigns one project per client idempotency key so a double submit cannot
- *  mint two server records. No database write. */
-export async function POST(request: Request) {
-  let body: CreateProjectInput;
+const PRIVATE_HEADERS = { "Cache-Control": "private, no-store" };
+
+async function signedInUserId(): Promise<string | null> {
   try {
-    body = (await request.json()) as CreateProjectInput;
+    const supabase = await createClientIfConfigured();
+    if (!supabase) return null;
+    const { data } = await supabase.auth.getUser();
+    const userId = data.user?.id ?? "";
+    return isOpaqueAccountId(userId) ? userId : null;
   } catch {
-    return NextResponse.json({ error: "Invalid JSON." }, { status: 400 });
+    return null;
+  }
+}
+
+function json(body: unknown, status: number) {
+  return NextResponse.json(body, { status, headers: PRIVATE_HEADERS });
+}
+
+/** Signed-in idempotency only. Guests never persist here. No database write. */
+export async function POST(request: Request) {
+  const userId = await signedInUserId();
+  if (!userId) {
+    return json({ error: "Sign in required." }, 401);
   }
 
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: "Invalid JSON." }, 400);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return json({ error: "Invalid JSON." }, 400);
+  }
+
+  const record = body as { idempotencyKey?: unknown };
   const headerKey = normalizeProjectCreateIdempotencyKey(
     request.headers.get(PROJECT_CREATE_IDEMPOTENCY_HEADER),
   );
-  const bodyKey = normalizeProjectCreateIdempotencyKey(body.idempotencyKey);
+  const bodyKey = normalizeProjectCreateIdempotencyKey(record.idempotencyKey);
   const idempotencyKey = headerKey ?? bodyKey;
   if (!idempotencyKey) {
-    return NextResponse.json({ error: "idempotency_key_required" }, { status: 400 });
+    return json({ error: "idempotency_key_required" }, 400);
   }
 
-  const result = createProjectOnServer({ ...body, idempotencyKey });
+  const result = createSignedInProjectId({ userId, idempotencyKey });
   if (!result.ok) {
-    const status = result.error === "idempotency_conflict" ? 409 : 400;
-    return NextResponse.json({ error: result.error }, { status });
+    return json({ error: result.error }, result.error === "sign_in_required" ? 401 : 400);
   }
-  return NextResponse.json({ project: result.project, replayed: result.replayed });
+  return json({ project: { id: result.projectId }, replayed: result.replayed }, 200);
 }

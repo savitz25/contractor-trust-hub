@@ -1,52 +1,70 @@
-import { buildProject } from "./build-project";
+import { newProjectId } from "./build-project";
 import { normalizeProjectCreateIdempotencyKey } from "./idempotency";
-import type { CreateProjectInput, Project } from "./types";
+
+export const PROJECT_CREATE_TTL_MS = 10 * 60 * 1000;
+export const PROJECT_CREATE_MAX_ENTRIES = 500;
 
 type StoredCreate = {
-  project: Project;
-  fingerprint: string;
+  projectId: string;
+  expiresAt: number;
 };
 
 const creates = new Map<string, StoredCreate>();
 
-function fingerprint(input: CreateProjectInput): string {
-  return JSON.stringify({
-    title: input.title ?? "",
-    projectType: input.projectType ?? "",
-    status: input.status ?? "",
-    address: input.address ?? "",
-    zip: input.zip ?? "",
-    city: input.city ?? "",
-    county: input.county ?? "",
-    propertyId: input.propertyId ?? "",
-    contractorSlug: input.contractorSlug ?? "",
-    contractorName: input.contractorName ?? "",
-    contractorLicenseKey: input.contractorLicenseKey ?? "",
-    watchContractor: Boolean(input.watchContractor),
-    notes: input.notes ?? "",
-  });
+function storeKey(userId: string, idempotencyKey: string): string {
+  return `${userId}\0${idempotencyKey}`;
+}
+
+function evictExpired(now: number): void {
+  for (const [key, entry] of creates) {
+    if (entry.expiresAt <= now) creates.delete(key);
+  }
+}
+
+function evictOverflow(maxEntries: number): void {
+  while (creates.size > maxEntries) {
+    const oldest = creates.keys().next().value;
+    if (oldest === undefined) break;
+    creates.delete(oldest);
+  }
 }
 
 export function resetServerProjectCreates(): void {
   creates.clear();
 }
 
-export function createProjectOnServer(
-  input: CreateProjectInput,
-): { ok: true; project: Project; replayed: boolean } | { ok: false; error: "idempotency_key_required" | "idempotency_conflict" } {
+export function serverProjectCreateCount(): number {
+  return creates.size;
+}
+
+export function createSignedInProjectId(input: {
+  userId: string;
+  idempotencyKey: unknown;
+  now?: number;
+  ttlMs?: number;
+  maxEntries?: number;
+}):
+  | { ok: true; projectId: string; replayed: boolean }
+  | { ok: false; error: "idempotency_key_required" | "sign_in_required" } {
+  if (!input.userId) return { ok: false, error: "sign_in_required" };
   const idempotencyKey = normalizeProjectCreateIdempotencyKey(input.idempotencyKey);
   if (!idempotencyKey) return { ok: false, error: "idempotency_key_required" };
 
-  const nextFingerprint = fingerprint(input);
-  const existing = creates.get(idempotencyKey);
-  if (existing) {
-    if (existing.fingerprint !== nextFingerprint) {
-      return { ok: false, error: "idempotency_conflict" };
-    }
-    return { ok: true, project: existing.project, replayed: true };
+  const now = input.now ?? Date.now();
+  const ttlMs = input.ttlMs ?? PROJECT_CREATE_TTL_MS;
+  const maxEntries = input.maxEntries ?? PROJECT_CREATE_MAX_ENTRIES;
+  evictExpired(now);
+
+  const key = storeKey(input.userId, idempotencyKey);
+  const existing = creates.get(key);
+  if (existing && existing.expiresAt > now) {
+    creates.delete(key);
+    creates.set(key, existing);
+    return { ok: true, projectId: existing.projectId, replayed: true };
   }
 
-  const project = buildProject({ ...input, idempotencyKey });
-  creates.set(idempotencyKey, { project, fingerprint: nextFingerprint });
-  return { ok: true, project, replayed: false };
+  const projectId = newProjectId();
+  creates.set(key, { projectId, expiresAt: now + ttlMs });
+  evictOverflow(maxEntries);
+  return { ok: true, projectId, replayed: false };
 }
