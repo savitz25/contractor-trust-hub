@@ -80,6 +80,7 @@ test("UI uses V2, separates Verify, and preserves safety metrics", () => {
   const verify = fs.readFileSync("app/verify/page.tsx", "utf8");
   const home = fs.readFileSync("components/home/HomeDiscoverySearch.tsx", "utf8");
   assert.match(page, /executeContractorSpecialistQuery/);
+  assert.match(page, /inAppContractorHref\(row\.destination\)/);
   assert.match(page, /robots: \{ index: false, follow: true \}/);
   assert.match(verify, /Research contractors instead/);
   assert.match(home, /Find and research a contractor/);

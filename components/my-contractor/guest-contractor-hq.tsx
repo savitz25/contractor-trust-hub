@@ -3,6 +3,7 @@
 import { FormEvent, useState } from "react";
 import { AccountControls } from "@/components/my-contractor/account-controls";
 import { useMyContractor } from "@/components/my-contractor/my-contractor-provider";
+import { workspaceStorageCopy } from "@/lib/my-contractor/sync-status";
 
 export function GuestContractorHq() {
   const { user, loading, configured, missingEnv, workspaceStorage, signOutLocal } = useMyContractor();
@@ -34,17 +35,16 @@ export function GuestContractorHq() {
 
   return (
     <section className="mt-6 rounded-xl border border-[var(--border)] bg-white p-4" data-my-contractor-account="true">
-      <h2 className="text-sm font-semibold text-[var(--text)]">Signed-in My Contractor</h2>
+      <h2 className="text-sm font-semibold text-[var(--text)]">Save to your account</h2>
       <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">
         {loading
           ? "Checking this browser for a signed-in account."
           : user
-            ? "Signed in. Saves and projects for this account stay on this account key."
+            ? "Signed in. Saves and projects for this account stay available on this device."
             : "Guest mode. Saves and projects stay on this device."}
       </p>
       <p className="mt-1 text-xs text-[var(--muted)]">
-        Sync status: {workspaceStorage.syncStatus}. Cloud sync stays on this device when the
-        workspace table is missing.
+        {workspaceStorageCopy(workspaceStorage.syncStatus, Boolean(user))}
       </p>
       {!configured ? (
         <p className="mt-2 text-sm text-[var(--muted)]" role="status">

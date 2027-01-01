@@ -27,8 +27,10 @@ import {
   markIdentityCheckPending,
 } from "@/lib/my-contractor/plan-owner";
 import { getMyContractorStorageMode, registerMyContractorCloudPush } from "@/lib/my-contractor/storage";
+import { syncStatusFromPull, syncStatusFromPush } from "@/lib/my-contractor/sync-status";
 import {
   pullMyContractorWorkspace,
+  registerMyContractorCloudPushResult,
   scheduleMyContractorCloudPush,
   type SyncPullResult,
 } from "@/lib/my-contractor/sync";
@@ -66,14 +68,24 @@ export function MyContractorProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     registerMyContractorCloudPush((userId, state) => {
-      scheduleMyContractorCloudPush(userId, state);
       setWorkspaceStorage((prev) => ({
         ...prev,
         mode: "signed_in",
-        syncStatus: prev.syncStatus === "error" ? "error" : "synced",
+        syncStatus: "syncing",
+      }));
+      scheduleMyContractorCloudPush(userId, state);
+    });
+    registerMyContractorCloudPushResult((result) => {
+      setWorkspaceStorage((prev) => ({
+        ...prev,
+        mode: prev.mode === "guest" ? "guest" : "signed_in",
+        syncStatus: prev.mode === "guest" ? "local_only" : syncStatusFromPush(result),
       }));
     });
-    return () => registerMyContractorCloudPush(null);
+    return () => {
+      registerMyContractorCloudPush(null);
+      registerMyContractorCloudPushResult(null);
+    };
   }, []);
 
   useEffect(() => {
@@ -102,7 +114,7 @@ export function MyContractorProvider({ children }: { children: ReactNode }) {
         if (!mounted || !accountFlightApplies(flight)) return;
         setWorkspaceStorage({
           mode: getMyContractorStorageMode(),
-          syncStatus: result === "error" ? "error" : result === "skipped" ? "local_only" : "synced",
+          syncStatus: syncStatusFromPull(result),
           lastPull: result,
         });
       });

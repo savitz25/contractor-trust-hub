@@ -8,6 +8,7 @@ import { GeographyNotice } from "@/components/ask/GeographyNotice";
 import { readAskRequest,researchRoute } from "@/lib/ask/request";
 import { askHref } from "@/lib/ask/url";
 import { planContractorSearch } from "@/lib/search/contractor-discovery";
+import { inAppContractorHref } from "@/lib/search/in-app-href";
 import { dbDiagnosticCode } from "@/lib/db";
 import { isSafeApplicationErrorCode } from "@/lib/public-error";
 import {
@@ -57,7 +58,7 @@ export default async function ContractorSearchPage({ searchParams }: Props) {
   let response: SearchResponse | null = null;
   if (plan.mode === "discovery" && (!geography||geography.executionGeography) && !unsupportedCondition) response = await execute({ ...plan.request, page });
   const pageHref=(next:number)=>askHref(query,{...overrides,page:String(next)}).replace(/^\/ask/,'/search');
-  const choiceHref=(choice:ContractorCapabilityResponse['capabilityChoices'][number])=>choice.request?.state===planState()&&choice.request?.trade?askHref(query,{...overrides,trade:choice.request.trade,page:'1'}).replace(/^\/ask/,'/search'):choice.destination??'/verify';
+  const choiceHref=(choice:ContractorCapabilityResponse['capabilityChoices'][number])=>choice.request?.state===planState()&&choice.request?.trade?askHref(query,{...overrides,trade:choice.request.trade,page:'1'}).replace(/^\/ask/,'/search'):inAppContractorHref(choice.destination??'/verify');
   function planState(){return plan.mode==='discovery'?plan.request.state:undefined;}
   const rows = response && "rows" in response ? response.rows : [];
   const total = response && "total" in response ? response.total : 0;
@@ -112,7 +113,7 @@ export default async function ContractorSearchPage({ searchParams }: Props) {
               </dl>
               <p className="mt-4 text-sm text-[var(--muted)]">{row.whyShown}</p>
               <details className="mt-4"><summary className="cursor-pointer font-semibold text-[var(--navy)]">Trace this result</summary><dl className="mt-2 grid gap-2 text-sm"><div><dt className="text-[var(--muted)]">Why matched</dt><dd>{row.whyShown}</dd></div><div><dt className="text-[var(--muted)]">Source</dt><dd>{row.source.label}</dd></div><div><dt className="text-[var(--muted)]">Coverage limit</dt><dd>Recorded regulator geography is not service territory. Missing evidence is not zero.</dd></div></dl></details>
-              <div className="mt-4 flex flex-wrap gap-3"><TrackedProfileLink prefetch={false} href={row.destination} surface="search" state={row.recordedGeography.state} className="font-semibold text-[var(--navy)]">Research this contractor</TrackedProfileLink>{row.destinations.find((item) => item.type === "CONTRACTORTRUSTHUB_VERIFY") ? <Link prefetch={false} href={row.destinations.find((item) => item.type === "CONTRACTORTRUSTHUB_VERIFY")!.url} className="font-medium">Verify credential</Link> : null}</div>
+              <div className="mt-4 flex flex-wrap gap-3"><TrackedProfileLink prefetch={false} href={inAppContractorHref(row.destination)} surface="search" state={row.recordedGeography.state} className="font-semibold text-[var(--navy)]">Research this contractor</TrackedProfileLink>{row.destinations.find((item) => item.type === "CONTRACTORTRUSTHUB_VERIFY") ? <Link prefetch={false} href={inAppContractorHref(row.destinations.find((item) => item.type === "CONTRACTORTRUSTHUB_VERIFY")!.url)} className="font-medium">Verify credential</Link> : null}</div>
             </article>
           ))}</div> : null}
 

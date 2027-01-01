@@ -27,6 +27,7 @@ type Denied = {
     | "delete_partial"
     | "stale_after_delete"
     | "upsert_failed"
+    | "table_missing"
     | "recreate_required";
 };
 
@@ -156,6 +157,7 @@ export async function upsertContractorWorkspaceAction(
     p_expected_generation: expectedGeneration,
   });
   if (written.error) {
+    if (cloudTableAbsent(written.error)) return { ok: false, error: "table_missing" };
     return { ok: false, error: "upsert_failed" };
   }
   const result = rpcWrite(written.data);

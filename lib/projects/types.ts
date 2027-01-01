@@ -94,6 +94,25 @@ export type WatchAlert = {
   projectId?: string;
 };
 
+export type CreateProjectInput = {
+  id?: string;
+  title?: string;
+  projectType?: string;
+  status?: ProjectStatus;
+  address?: string;
+  zip?: string;
+  city?: string;
+  county?: string;
+  propertyId?: string;
+  contractAmount?: number | null;
+  contractorSlug?: string;
+  contractorName?: string;
+  contractorLicenseKey?: string;
+  watchContractor?: boolean;
+  notes?: string;
+  idempotencyKey?: string;
+};
+
 export type Project = {
   id: string;
   title: string;
@@ -117,6 +136,8 @@ export type Project = {
   notes?: string;
   createdAt: string;
   updatedAt: string;
+  /** Present when this row was created with a client idempotency key. */
+  idempotencyKey?: string;
 };
 
 export type ProjectsStore = {

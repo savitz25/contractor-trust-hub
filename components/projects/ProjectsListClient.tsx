@@ -1,13 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { useMyContractor } from "@/components/my-contractor/my-contractor-provider";
 import { PROJECT_TYPES } from "@/lib/plan/project-types";
 import { loadPropertyContext } from "@/lib/property/session";
+import { createProjectOnce } from "@/lib/projects/create-client";
 import { PROTECTION_DISCLAIMER } from "@/lib/projects/disclaimers";
-import { createProject, listProjects } from "@/lib/projects/store";
-import type { Project, ProjectStatus } from "@/lib/projects/types";
+import { newProjectCreateIdempotencyKey } from "@/lib/projects/idempotency";
+import { listProjects } from "@/lib/projects/store";
+import type { CreateProjectInput, Project, ProjectStatus } from "@/lib/projects/types";
 
 const STATUS_LABEL: Record<ProjectStatus, string> = {
   planning: "Planning",
@@ -18,10 +21,14 @@ const STATUS_LABEL: Record<ProjectStatus, string> = {
 
 export function ProjectsListClient() {
   const sp = useSearchParams();
+  const { user, loading } = useMyContractor();
   const [projects, setProjects] = useState<Project[]>([]);
   const [title, setTitle] = useState("");
   const [projectType, setProjectType] = useState(sp.get("type") || "kitchen_remodel");
   const [flash, setFlash] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const refresh = () => setProjects(listProjects());
 
@@ -33,9 +40,12 @@ export function ProjectsListClient() {
     }
   }, [sp, title]);
 
-  const create = () => {
+  const create = async () => {
+    if (creatingRef.current || loading) return;
+    const idempotencyKey = idempotencyKeyRef.current ?? newProjectCreateIdempotencyKey();
+    idempotencyKeyRef.current = idempotencyKey;
     const prop = loadPropertyContext();
-    const p = createProject({
+    const input: CreateProjectInput = {
       title: title || undefined,
       projectType,
       zip: sp.get("zip") || prop?.zip,
@@ -46,7 +56,14 @@ export function ProjectsListClient() {
       contractorSlug: sp.get("contractor") || undefined,
       contractorName: sp.get("name") || undefined,
       watchContractor: sp.get("watch") === "1",
+      idempotencyKey,
+    };
+    setCreating(true);
+    const p = await createProjectOnce(creatingRef, {
+      signedIn: Boolean(user),
+      input,
     });
+    if (!p) return;
     setFlash(`Created “${p.title}”`);
     setTitle("");
     refresh();
@@ -96,10 +113,12 @@ export function ProjectsListClient() {
           </div>
           <button
             type="button"
-            onClick={create}
-            className="mt-3 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-sm font-semibold text-white"
+            onClick={() => void create()}
+            disabled={creating || loading}
+            aria-busy={creating}
+            className="mt-3 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
           >
-            Create protected project
+            {creating ? "Creating project…" : "Create protected project"}
           </button>
           {flash ? <p className="mt-2 text-xs text-emerald-800">{flash}</p> : null}
         </div>

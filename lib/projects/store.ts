@@ -1,17 +1,20 @@
 "use client";
 
 import { readActiveProjects, writeActiveProjects } from "@/lib/my-contractor/storage";
-import { freshMilestones } from "./milestones";
+import { buildProject } from "./build-project";
+import { normalizeProjectCreateIdempotencyKey } from "./idempotency";
 import type {
   ContractAnalysis,
   ContractorSnapshot,
+  CreateProjectInput,
   Project,
   ProjectDocument,
-  ProjectStatus,
   ProjectsStore,
   PaymentRecord,
   WatchAlert,
 } from "./types";
+
+export type { CreateProjectInput };
 
 export const PROJECTS_KEY = "cth-projects-store-v1";
 
@@ -53,50 +56,15 @@ export function getProject(id: string): Project | null {
   return loadStore().projects.find((p) => p.id === id) || null;
 }
 
-export type CreateProjectInput = {
-  title?: string;
-  projectType?: string;
-  status?: ProjectStatus;
-  address?: string;
-  zip?: string;
-  city?: string;
-  county?: string;
-  propertyId?: string;
-  contractAmount?: number | null;
-  contractorSlug?: string;
-  contractorName?: string;
-  contractorLicenseKey?: string;
-  watchContractor?: boolean;
-  notes?: string;
-};
-
 export function createProject(input: CreateProjectInput): Project {
   const store = loadStore();
+  const idempotencyKey = normalizeProjectCreateIdempotencyKey(input.idempotencyKey);
+  if (idempotencyKey) {
+    const existing = store.projects.find((project) => project.idempotencyKey === idempotencyKey);
+    if (existing) return existing;
+  }
   const now = new Date().toISOString();
-  const project: Project = {
-    id: uid("proj"),
-    title:
-      input.title ||
-      `${input.projectType?.replace(/_/g, " ") || "Home"} project`,
-    projectType: input.projectType || "general_contracting",
-    status: input.status || "planning",
-    address: input.address,
-    zip: input.zip,
-    city: input.city,
-    county: input.county,
-    propertyId: input.propertyId,
-    contractAmount: input.contractAmount ?? null,
-    contractorSlug: input.contractorSlug,
-    contractorName: input.contractorName,
-    contractorLicenseKey: input.contractorLicenseKey,
-    watchContractor: Boolean(input.watchContractor),
-    milestones: freshMilestones(),
-    payments: [],
-    documents: [],
-    notes: input.notes,
-    createdAt: now,
-    updatedAt: now,
-  };
+  const project = buildProject({ ...input, idempotencyKey: idempotencyKey ?? undefined }, now);
   store.projects.unshift(project);
   if (input.contractorSlug && input.watchContractor) {
     upsertWatch(store, {
