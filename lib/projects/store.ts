@@ -1,6 +1,6 @@
 "use client";
 
-import { loadJson, saveJson } from "@/lib/decision/session";
+import { readActiveProjects, writeActiveProjects } from "@/lib/my-contractor/storage";
 import { freshMilestones } from "./milestones";
 import type {
   ContractAnalysis,
@@ -20,7 +20,8 @@ function emptyStore(): ProjectsStore {
 }
 
 export function loadStore(): ProjectsStore {
-  const s = loadJson<ProjectsStore>(PROJECTS_KEY);
+  if (typeof window === "undefined") return emptyStore();
+  const s = readActiveProjects();
   if (!s || s.version !== 1) return emptyStore();
   return {
     projects: s.projects || [],
@@ -32,7 +33,7 @@ export function loadStore(): ProjectsStore {
 }
 
 export function saveStore(store: ProjectsStore): void {
-  saveJson(PROJECTS_KEY, store);
+  writeActiveProjects(store);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("cth-projects-change", { detail: store }));
   }

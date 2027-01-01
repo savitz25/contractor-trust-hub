@@ -1,6 +1,7 @@
 "use client";
 
 import { loadJson, saveJson } from "@/lib/decision/session";
+import { activePassportKey, activeWorkspaceKey } from "@/lib/my-contractor/device-partition";
 import { PROJECTS_KEY, loadStore, saveStore } from "@/lib/projects/store";
 import type { ProjectsStore } from "@/lib/projects/types";
 import type { DurableWorkspace, HomePassport } from "./types";
@@ -11,11 +12,11 @@ export const PASSPORT_KEY = "cth-passports-v1";
 
 /** Build local durable workspace from Stage 4 project store + passports. */
 export function loadLocalWorkspace(): DurableWorkspace {
-  const stored = loadJson<DurableWorkspace>(WORKSPACE_KEY);
+  const stored = loadJson<DurableWorkspace>(activeWorkspaceKey());
   const projectsStore = loadStore();
   const passports =
     stored?.passports ||
-    loadJson<HomePassport[]>(PASSPORT_KEY) ||
+    loadJson<HomePassport[]>(activePassportKey()) ||
     [];
 
   if (stored?.version === 2) {
@@ -41,10 +42,10 @@ export function loadLocalWorkspace(): DurableWorkspace {
 }
 
 export function saveLocalWorkspace(ws: DurableWorkspace): void {
-  saveJson(WORKSPACE_KEY, { ...ws, updatedAt: new Date().toISOString() });
+  saveJson(activeWorkspaceKey(), { ...ws, updatedAt: new Date().toISOString() });
   // Keep Stage 4 key in sync for existing UIs
   saveStore(ws.projectsStore);
-  saveJson(PASSPORT_KEY, ws.passports);
+  saveJson(activePassportKey(), ws.passports);
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("cth-workspace-change", { detail: ws }));
   }

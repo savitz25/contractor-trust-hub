@@ -5,11 +5,17 @@
  * records no license snapshot, raises no change notice and never touches the
  * watched list (lib/projects/store.ts). It makes no network request.
  *
+ * Guest research stays on `cth-saved-contractors-v1`. Signed-in research stays
+ * on `cth-saved-contractors-v1:user:{opaqueAccountId}`. Sign-out hides the
+ * account key and does not delete guest research.
+ *
  * `sync` is the account state of one Save. It is always "device" today: My
  * TrustHub parent sync is not enabled for Contractor. The field exists so the
  * future parent adapter can mark a Save pending/acknowledged without changing
  * the stored shape (see lib/my-trusthub/parent-adapter.ts).
  */
+import { readActiveSaved, writeActiveSaved } from "@/lib/my-contractor/storage";
+
 export const SAVED_STORAGE_KEY = "cth-saved-contractors-v1";
 export const SAVED_CHANGE_EVENT = "cth-saved-change";
 const MAX_SAVED = 200;
@@ -31,12 +37,11 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,199}$/;
 function read(): SavedContractor[] {
   if (typeof window === "undefined") return [];
   try {
-    const parsed = JSON.parse(localStorage.getItem(SAVED_STORAGE_KEY) || "[]") as unknown;
-    if (!Array.isArray(parsed)) return [];
+    const parsed = readActiveSaved();
     const seen = new Set<string>();
     return parsed.filter((row): row is SavedContractor => {
       if (!row || typeof row !== "object") return false;
-      const slug = (row as SavedContractor).slug;
+      const slug = row.slug;
       if (typeof slug !== "string" || !SLUG.test(slug) || seen.has(slug)) return false;
       seen.add(slug);
       return true;
@@ -49,8 +54,7 @@ function read(): SavedContractor[] {
 function write(rows: SavedContractor[]) {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(rows.slice(0, MAX_SAVED)));
-    window.dispatchEvent(new Event(SAVED_CHANGE_EVENT));
+    writeActiveSaved(rows.slice(0, MAX_SAVED));
   } catch {
     /* private mode / quota: the control simply stays unsaved */
   }
