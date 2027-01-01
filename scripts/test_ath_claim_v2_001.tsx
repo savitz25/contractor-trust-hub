@@ -332,8 +332,11 @@ test("S: official evidence remains readable when the Ask customer layer is unava
   assert.equal(await fetchPublicContractorState(PROFILE.id, ASK, throws), null);
   assert.equal(await fetchPublicContractorState(PROFILE.id, ASK, rejected), null);
   const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
-  assert.match(page, /const publicState = claimProfile \? await getPublicContractorState\(claimProfile\.id\) : null/);
-  assert.match(page, /claimProfile && \(businessProfile \|\| showClaimCta\) \? <ManageProfileCta/);
+  assert.match(page, /const publicStatePromise = claimProfile \? getPublicContractorState\(claimProfile\.id\) : Promise\.resolve\(null\)/);
+  assert.match(page, /const publicState = await publicStatePromise/);
+  // MD-ENRICH-001 (8819d0f2) moved this exact rule into claimCtaRendered; the rendered card is unchanged.
+  assert.match(page, /const claimCtaRendered = Boolean\(claimProfile && \(businessProfile \|\| showClaimCta\)\);/);
+  assert.match(page, /\{claimCtaRendered && claimProfile \? <ManageProfileCta/);
 });
 
 test("R4: first-approval visibility — Ask public reads use a 60s shared window (not 6h) and the owner layer appears on the next fetch", async () => {

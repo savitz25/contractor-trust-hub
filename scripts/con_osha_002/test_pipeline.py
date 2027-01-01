@@ -979,7 +979,12 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("CON_OSHA_001B_DETAIL", flag)
         detail_sql = (ROOT / "lib/osha/load-inspection-details.ts").read_text(encoding="utf-8")
         self.assertNotIn("osha_matched_activity_nrs", detail_sql)
-        self.assertIn("isOshaDetailEnabled()", detail_sql)
+        self.assertIn("isOshaDetailEnabled(env)", detail_sql)
+        self.assertNotIn("isOshaDetailEnabled()", detail_sql)
+        self.assertLess(
+            detail_sql.index("isOshaDetailHeld(input.state, input.licenseKey)"),
+            detail_sql.index("await run"),
+        )
         public_sql = (ROOT / "lib/osha/public-record.ts").read_text(encoding="utf-8")
         self.assertNotIn("osha_matched_activity_nrs", public_sql)
         self.assertNotIn("osha_activity_nrs", public_sql)

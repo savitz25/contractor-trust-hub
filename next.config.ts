@@ -1,6 +1,9 @@
 import type { NextConfig } from "next";
+import { HTML_LIMITED_BOTS } from "./lib/seo/crawler-html-limit";
 
 const nextConfig: NextConfig = {
+  // A configured pattern replaces Next's default. HTML_LIMITED_BOTS keeps that default and adds Googlebot.
+  htmlLimitedBots: HTML_LIMITED_BOTS,
   // Ingest Python scripts are offline tooling — not part of the web bundle.
   outputFileTracingExcludes: {
     "*": ["./data/**", "./ingest/**", "./schema/**", "./scripts/**"],

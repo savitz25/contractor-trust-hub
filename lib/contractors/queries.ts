@@ -22,13 +22,10 @@ import {
   enrichedSitemapCountSql,
   enrichedSitemapPageSql,
   enrichedSitemapProbeSql,
-  renderedDisciplineSql,
 } from "./profile-enrichment";
+import { entitiesForEvidenceSource, loadTrustReportBySlug } from "./trust-report-read";
 import type {
   ContractorDetail,
-  DisciplineDetail,
-  EntityDetail,
-  LicenseDetail,
   SearchResult,
 } from "./types";
 
@@ -541,196 +538,16 @@ async function getContractorBySlugUncached(
     return withDbSession(() => getContractorBySlugUncached(slug, stateSlug));
   }
 
-  const c = await queryOne<{
-    id: string;
-    slug: string;
-    display_name: string;
-    legal_name: string | null;
-    dba_name: string | null;
-    primary_city: string | null;
-    primary_county: string | null;
-    home_state: string | null;
-    is_thin_profile: boolean;
-  }>(
-    `
-    SELECT id, slug, display_name, legal_name, dba_name,
-           primary_city, primary_county, home_state, is_thin_profile
-    FROM contractors
-    WHERE slug = $1
-    LIMIT 1
-    `,
-    [slug]
-  );
+  const read = await loadTrustReportBySlug(slug, MIN_SUNBIZ_CONFIDENCE);
+  if (!read) return null;
 
-  if (!c) return null;
-
-  const resolvedSlug = evidenceSlugForContractor(c.home_state, stateSlug);
+  const resolvedSlug = evidenceSlugForContractor(read.homeState, stateSlug);
   const state = getStateBySlug(resolvedSlug);
   if (!state?.live) return null;
 
-  const licenses = await query<{
-    id: string;
-    external_key: string;
-    occupation_code: string;
-    license_number: string | null;
-    status_normalized: string | null;
-    primary_status: string | null;
-    secondary_status: string | null;
-    original_licensure_date: Date | null;
-    effective_date: Date | null;
-    expiration_date: Date | null;
-    address_line_1: string | null;
-    city: string | null;
-    state: string | null;
-    postal_code: string | null;
-    county_name: string | null;
-    board_number: string | null;
-    last_verified_at: Date | null;
-    source_system: string;
-  }>(
-    `
-    SELECT id, external_key, occupation_code, license_number, status_normalized,
-           primary_status, secondary_status, original_licensure_date, effective_date,
-           expiration_date, address_line_1, city, state, postal_code, county_name,
-           board_number, last_verified_at, source_system
-    FROM licenses
-    WHERE contractor_id = $1
-    ORDER BY
-      CASE status_normalized WHEN 'active' THEN 0 WHEN 'current' THEN 1 ELSE 2 END,
-      external_key
-    `,
-    [c.id]
-  );
-
-  const entities = await query<{
-    id: string;
-    external_key: string;
-    legal_name: string;
-    status: string | null;
-    entity_type: string | null;
-    formation_date: Date | null;
-    principal_address: string | null;
-    city: string | null;
-    state: string | null;
-    postal_code: string | null;
-    registered_agent_name: string | null;
-    officers: unknown;
-    match_method: string | null;
-    confidence: string | null;
-    last_verified_at: Date | null;
-    source_system: string;
-  }>(
-    `
-    SELECT e.id, e.external_key, e.legal_name, e.status, e.entity_type,
-           e.formation_date, e.principal_address, e.city, e.state, e.postal_code,
-           e.registered_agent_name, e.officers, ce.match_method, ce.confidence,
-           e.last_verified_at, e.source_system
-    FROM contractor_entities ce
-    JOIN entities e ON e.id = ce.entity_id
-    WHERE ce.contractor_id = $1
-      AND ce.role IN ('sunbiz_entity', 'linked', 'entity')
-      AND e.source_system = $2
-      AND ce.confidence IS NOT NULL
-      AND ce.confidence >= $3
-    ORDER BY ce.confidence DESC NULLS LAST
-    `,
-    [c.id, state.entitySource, MIN_SUNBIZ_CONFIDENCE]
-  );
-
-  const discipline = await query<{
-    id: string;
-    complaint_number: string | null;
-    license_type: string | null;
-    classification: string | null;
-    disposition: string | null;
-    disposition_date: Date | null;
-    discipline_description: string | null;
-    violation_code: string | null;
-    entered_date: Date | null;
-    source_dataset: string;
-    last_verified_at: Date | null;
-  }>(
-    `
-    SELECT id, complaint_number, license_type, classification, disposition,
-           disposition_date, discipline_description, violation_code, entered_date,
-           source_dataset, last_verified_at
-    FROM discipline_actions d
-    WHERE ${renderedDisciplineSql("$1")}
-    ORDER BY disposition_date DESC NULLS LAST, entered_date DESC NULLS LAST
-    LIMIT 50
-    `,
-    [c.id]
-  );
-
-  const licenseDetails: LicenseDetail[] = licenses.map((l) => ({
-    id: l.id,
-    externalKey: l.external_key,
-    occupationCode: l.occupation_code,
-    licenseNumber: l.license_number,
-    statusNormalized: asLicenseStatus(l.status_normalized),
-    primaryStatus: l.primary_status,
-    secondaryStatus: l.secondary_status,
-    originalLicensureDate: l.original_licensure_date?.toISOString() ?? null,
-    effectiveDate: l.effective_date?.toISOString() ?? null,
-    expirationDate: l.expiration_date?.toISOString() ?? null,
-    addressLine1: l.address_line_1,
-    city: l.city,
-    state: l.state,
-    postalCode: l.postal_code,
-    countyName: l.county_name,
-    boardNumber: l.board_number,
-    lastVerifiedAt: l.last_verified_at?.toISOString() ?? null,
-    sourceSystem: l.source_system,
-  }));
-
-  const entityDetails: EntityDetail[] = entities.map((e) => ({
-    id: e.id,
-    externalKey: e.external_key,
-    legalName: e.legal_name,
-    status: e.status,
-    entityType: e.entity_type,
-    formationDate: e.formation_date?.toISOString() ?? null,
-    principalAddress: e.principal_address,
-    city: e.city,
-    state: e.state,
-    postalCode: e.postal_code,
-    registeredAgentName: e.registered_agent_name,
-    officers: Array.isArray(e.officers)
-      ? (e.officers as EntityDetail["officers"])
-      : [],
-    matchMethod: e.match_method,
-    matchConfidence: e.confidence != null ? Number(e.confidence) : null,
-    lastVerifiedAt: e.last_verified_at?.toISOString() ?? null,
-    sourceSystem: e.source_system,
-  }));
-
-  const disciplineDetails: DisciplineDetail[] = discipline.map((d) => ({
-    id: d.id,
-    complaintNumber: d.complaint_number,
-    licenseType: d.license_type,
-    classification: d.classification,
-    disposition: d.disposition,
-    dispositionDate: d.disposition_date?.toISOString() ?? null,
-    disciplineDescription: d.discipline_description,
-    violationCode: d.violation_code,
-    enteredDate: d.entered_date?.toISOString() ?? null,
-    sourceDataset: d.source_dataset,
-    lastVerifiedAt: d.last_verified_at?.toISOString() ?? null,
-  }));
-
   return {
-    id: c.id,
-    slug: c.slug,
-    displayName: c.display_name,
-    legalName: c.legal_name,
-    dbaName: c.dba_name,
-    primaryCity: c.primary_city,
-    primaryCounty: c.primary_county,
-    homeState: c.home_state,
-    isThinProfile: c.is_thin_profile,
-    licenses: licenseDetails,
-    entities: entityDetails,
-    discipline: disciplineDetails,
+    ...read,
+    entities: entitiesForEvidenceSource(read.entities, state.entitySource),
   };
 }
 

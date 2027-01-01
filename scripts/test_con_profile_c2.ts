@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { NextRequest } from "next/server";
 import type { PoolClient } from "pg";
 import {
   assertContractorExistsBeforeStreaming,
   renderContractorChildren,
 } from "../lib/contractors/profile-stream-guard";
 import { query, withDbClient } from "../lib/db";
+import { HTML_LIMITED_BOTS } from "../lib/seo/crawler-html-limit";
+import { bodyMarksProfileOverload, PROFILE_OVERLOAD_MARKER } from "../lib/seo/profile-overload-marker";
+import { profileOverloadResponse } from "../lib/seo/profile-overload-http";
+import { proxy } from "../proxy";
+import { HTML_LIMITED_BOT_UA_RE } from "next/dist/shared/lib/router/utils/html-bots";
 import type { ContractorDetail } from "../lib/contractors/types";
 import {
   isSoftProfileLookupError,
@@ -55,8 +61,62 @@ test("profile reads share one session client and do not reconnect", async () => 
   );
   assert.equal(inner.sql.length, 0);
   assert.equal(outer.releases(), 0);
-  assert.equal(outer.sql.filter((sql) => sql === "BEGIN").length, 2);
-  assert.equal(outer.sql.filter((sql) => sql === "COMMIT").length, 2);
+  assert.equal(outer.sql.filter((sql) => sql.startsWith("SET statement_timeout")).length, 1);
+  assert.equal(outer.sql.filter((sql) => sql === "BEGIN").length, 0);
+  assert.equal(outer.sql.filter((sql) => sql === "COMMIT").length, 0);
+});
+
+test("parallel session reads do not overlap on the one client", async () => {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const sql: string[] = [];
+  const client = {
+    async query(text: string) {
+      sql.push(text);
+      if (text.startsWith("SELECT")) {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        inFlight -= 1;
+      }
+      return { rows: [{ n: 1 }] };
+    },
+    release() {},
+  };
+
+  await withDbClient(client as unknown as PoolClient, () =>
+    Promise.all([query("SELECT 1 AS n"), query("SELECT 2 AS n")]),
+  );
+
+  assert.equal(maxInFlight, 1);
+  assert.equal(sql.filter((statement) => statement.startsWith("SET statement_timeout")).length, 1);
+  assert.deepEqual(
+    sql.filter((statement) => statement.startsWith("SELECT")),
+    ["SELECT 1 AS n", "SELECT 2 AS n"],
+  );
+});
+
+test("a custom statement timeout stays transactional and rolls back", async () => {
+  const outer = fakeClient();
+  await withDbClient(outer.client, () => query("SELECT 1", [], { statementTimeoutMs: 1500 }));
+  assert.equal(outer.sql.filter((sql) => sql === "BEGIN").length, 1);
+  assert.equal(outer.sql.filter((sql) => sql.startsWith("SET LOCAL statement_timeout")).length, 1);
+  assert.equal(outer.sql.filter((sql) => sql === "COMMIT").length, 1);
+
+  let selects = 0;
+  const bound = fakeClient((sql) => {
+    if (sql.startsWith("SELECT")) {
+      selects += 1;
+      throw new Error("EMAXCONNSESSION");
+    }
+  });
+  await assert.rejects(
+    () => withDbClient(bound.client, () => query("SELECT 1", [], { statementTimeoutMs: 1500 })),
+    /EMAXCONNSESSION/,
+  );
+  assert.equal(selects, 1);
+  assert.ok(bound.sql.includes("ROLLBACK"));
+  assert.equal(bound.releases(), 0);
 });
 
 test("a session does not open a second connection after a capacity error", async () => {
@@ -73,7 +133,8 @@ test("a session does not open a second connection after a capacity error", async
     /EMAXCONNSESSION/,
   );
   assert.equal(selects, 1);
-  assert.ok(bound.sql.includes("ROLLBACK"));
+  assert.equal(bound.sql.includes("ROLLBACK"), false);
+  assert.equal(bound.sql.filter((sql) => sql.startsWith("SET statement_timeout")).length, 1);
   assert.equal(bound.releases(), 0);
 });
 
@@ -150,6 +211,7 @@ test("only a confirmed missing profile uses notFound", () => {
   );
   assert.match(page, /return metadataAfterProfileLookupError\(error\)/);
   assert.match(page, /await withDbSession\(async \(\) =>/);
+  assert.match(page, /if \(isProfileOverloadError\(sessionError\)\) profileOverloaded\(sessionError\)/);
   assert.match(queries, /return withDbSession\(\(\) => getContractorBySlugUncached\(slug, stateSlug\)\)/);
 });
 
@@ -167,6 +229,119 @@ test("missing profile is rejected before the route loading boundary", async () =
       typeof error === "object" && error !== null &&
       "digest" in error && error.digest === "NEXT_HTTP_ERROR_FALLBACK;404",
   );
+});
+
+test("session-slot exhaustion is overload, not a missing profile", async () => {
+  const capacity = new Error(
+    "(EMAXCONNSESSION) max clients reached in session mode - max clients are limited to pool_size: 4",
+  );
+  const api = await import("../app/api/profile-overload/route");
+  assert.equal((await api.GET()).status, 503);
+  assert.equal((await api.HEAD()).status, 503);
+  assert.equal((await api.GET()).headers.get("retry-after"), "2");
+  assert.equal((await api.GET()).headers.get("cache-control"), "no-store");
+  assert.equal((await api.GET()).headers.get("x-robots-tag"), "noindex, nofollow");
+  const body = await (await api.GET()).text();
+  assert.match(body, /temporarily unavailable/);
+  assert.doesNotMatch(body, /not found/i);
+  const robots = readFileSync("app/robots.ts", "utf8");
+  assert.match(robots, /disallow: \["\/api\/", "\/plan\/results"\]/);
+  const overload = readFileSync("lib/profile-overload.ts", "utf8");
+  const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
+  assert.doesNotMatch(overload, /redirect\(/);
+  assert.doesNotMatch(overload, /\/api\/profile-overload/);
+  assert.doesNotMatch(page, /http-equiv="refresh"/i);
+  assert.match(page, /robots: \{ index: false, follow: false \}/);
+  assert.match(page, /noteProfileOverload\(error, "\/contractors\/\[slug\]"\)/);
+  const lines: string[] = [];
+  const original = console.info;
+  console.info = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  try {
+    await assert.doesNotReject(() =>
+      assertContractorExistsBeforeStreaming("b1-capacity-profile", async () => {
+        throw capacity;
+      }),
+    );
+  } finally {
+    console.info = original;
+  }
+  assert.deepEqual(lines, ["[overload] reason=capacity route=/contractors/[slug]"]);
+});
+
+test("Googlebot waits for a complete head and the profile URL itself returns 503", async () => {
+  const config = readFileSync("next.config.ts", "utf8");
+  assert.match(config, /htmlLimitedBots: HTML_LIMITED_BOTS/);
+  const limited = new RegExp(HTML_LIMITED_BOTS.source, "i");
+  assert.equal(
+    limited.test("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
+    true,
+  );
+  assert.equal(limited.test("Mediapartners-Google"), true);
+  assert.equal(limited.test("Mozilla/5.0 (compatible; Bingbot/2.0; +http://www.bing.com/bingbot.htm)"), true);
+  assert.equal(
+    limited.test("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"),
+    false,
+  );
+  const configured = new Set(HTML_LIMITED_BOTS.source.split("|"));
+  for (const token of HTML_LIMITED_BOT_UA_RE.source.split("|")) {
+    assert.equal(configured.has(token), true, token);
+  }
+  assert.equal(configured.has("Googlebot"), true);
+
+  const html = profileOverloadResponse("GET", "html");
+  const head = profileOverloadResponse("HEAD", "html");
+  const text = await html.text();
+  assert.equal(html.status, 503);
+  assert.equal(head.status, 503);
+  assert.equal(html.headers.get("retry-after"), "2");
+  assert.equal(html.headers.get("cache-control"), "no-store");
+  assert.equal(html.headers.get("x-robots-tag"), "noindex, nofollow");
+  assert.equal(html.headers.get("location"), null);
+  assert.equal(head.headers.get("location"), null);
+  assert.equal(await head.text(), "");
+  assert.match(text, /<meta name="robots" content="noindex, nofollow">/);
+  assert.doesNotMatch(text, /http-equiv="refresh"/i);
+  assert.doesNotMatch(text, /not found/i);
+  assert.doesNotMatch(text, /\/api\/profile-overload/);
+  assert.equal(bodyMarksProfileOverload(text), false);
+  assert.equal(bodyMarksProfileOverload(`<span id="${PROFILE_OVERLOAD_MARKER}">${PROFILE_OVERLOAD_MARKER}</span>`), true);
+  assert.equal(bodyMarksProfileOverload("Lab Contractor 1"), false);
+
+  const page = readFileSync("app/contractors/[slug]/page.tsx", "utf8");
+  const overload = readFileSync("lib/profile-overload.ts", "utf8");
+  const proxySource = readFileSync("proxy.ts", "utf8");
+  assert.match(page, /return <ProfileOverloadMarker \/>/);
+  assert.doesNotMatch(page, /profile-overload-status/);
+  assert.doesNotMatch(page, /node:http/);
+  assert.doesNotMatch(overload, /node:http/);
+  assert.doesNotMatch(overload, /ServerResponse/);
+  assert.doesNotMatch(overload, /redirect\(/);
+  assert.equal(existsSync("lib/profile-overload-status.ts"), false);
+  assert.equal(existsSync("instrumentation.ts"), false);
+  assert.match(proxySource, /matcher: \["\/:path", "\/contractors\/:slug"\]/);
+  assert.match(proxySource, /NextResponse\.redirect\(url, 308\)/);
+  assert.match(proxySource, /NextResponse\.rewrite/);
+
+  const published = proxy(new NextRequest("http://127.0.0.1/Florida"));
+  assert.equal(published.status, 308);
+  assert.match(published.headers.get("location") ?? "", /\/florida$/);
+
+  const profile = proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1"));
+  assert.equal(profile.headers.get("location"), null);
+  assert.equal(profile.status === 307 || profile.status === 308, false);
+  assert.match(profile.headers.get("x-middleware-rewrite") ?? "", /\/api\/profile-document\/lab-contractor-1$/);
+
+  const inner = proxy(new NextRequest("http://127.0.0.1/contractors/lab-contractor-1", {
+    headers: { "x-cth-profile-render": "1" },
+  }));
+  assert.equal(inner.headers.get("x-middleware-rewrite"), null);
+  assert.equal(inner.headers.get("location"), null);
+
+  const robots = proxy(new NextRequest("http://127.0.0.1/robots.txt"));
+  assert.equal(robots.headers.get("location"), null);
+  assert.equal(robots.headers.get("x-middleware-rewrite"), null);
 });
 
 test("the early profile guard still rethrows transient C2 database errors", async () => {

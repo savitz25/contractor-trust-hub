@@ -1,7 +1,7 @@
 import "server-only";
 import type { QueryResultRow } from "pg";
 import { query } from "@/lib/db";
-import { isOshaDetailEnabled } from "./flag";
+import { OSHA_PUBLISHABLE_STATES, isOshaDetailEnabled } from "./flag";
 import {
   decodeOshaInspectionCursor,
   encodeOshaInspectionCursor,
@@ -10,7 +10,7 @@ import {
 } from "./inspection-detail-adapter";
 import type { OshaCitationDetail, OshaInspectionDetail, OshaInspectionDetailsPage } from "./inspection-details";
 import { OSHA_INSPECTION_DETAILS_PAGE_SIZE } from "./inspection-details";
-import { isOshaPilotState, OSHA_DETAIL_HELD_LICENSE_KEYS } from "./public-record";
+import { isOshaDetailHeld, isOshaPilotState, normalizeOshaLicenseKey } from "./public-record";
 
 type MatchRow = QueryResultRow & {
   id: string; contractor_id: string; state: string; license_key: string; match_tier: string;
@@ -37,11 +37,12 @@ export async function loadPublicOshaInspectionDetails(input: {
 } = {}): Promise<OshaInspectionDetailsPage> {
   const env = deps.env ?? process.env;
   const run = deps.query ?? query;
-  if (!isOshaDetailEnabled()) throw new OshaDetailUnavailableError("weak_or_unmatched");
-  if (!input.contractorId || !isOshaPilotState(input.state, env) || !input.licenseKey.trim()) {
+  if (!isOshaDetailEnabled(env)) throw new OshaDetailUnavailableError("weak_or_unmatched");
+  const licenseKey = normalizeOshaLicenseKey(input.licenseKey, { state: input.state });
+  if (!input.contractorId || !isOshaPilotState(input.state, env) || !licenseKey) {
     throw new OshaDetailUnavailableError("weak_or_unmatched");
   }
-  if (OSHA_DETAIL_HELD_LICENSE_KEYS.has(`${input.state}:${input.licenseKey}`)) {
+  if (isOshaDetailHeld(input.state, input.licenseKey)) {
     throw new OshaDetailUnavailableError("weak_or_unmatched");
   }
   const cursor = decodeOshaInspectionCursor(input.cursor);
@@ -51,8 +52,9 @@ export async function loadPublicOshaInspectionDetails(input: {
        FROM contractor_osha_license_matches
       WHERE id = $1::uuid AND contractor_id = $2::uuid AND state = $3 AND license_key = $4
         AND match_tier IN ('exact', 'strong')
+        AND state = ANY($5::text[])
       LIMIT 1`,
-    [input.publicMatchId, input.contractorId, input.state, input.licenseKey],
+    [input.publicMatchId, input.contractorId, input.state, licenseKey, [...OSHA_PUBLISHABLE_STATES]],
   );
   const match = matches[0];
   if (!isPublicOshaDetailParentAllowed({
@@ -63,7 +65,7 @@ export async function loadPublicOshaInspectionDetails(input: {
       licenseKey: match.license_key,
       matchTier: match.match_tier,
     } : null,
-    request: input,
+    request: { ...input, licenseKey },
   })) throw new OshaDetailUnavailableError("weak_or_unmatched");
 
   const counts = await run<QueryResultRow & { count: string }>(
@@ -76,12 +78,12 @@ export async function loadPublicOshaInspectionDetails(input: {
         AND b.state = $3 AND b.license_key = $4
         AND c.activity_nr = i.activity_nr
         AND i.activity_nr = ANY(string_to_array(replace(m.osha_activity_nrs, ' ', ''), ';'))`,
-    [match.id, input.contractorId, input.state, input.licenseKey],
+    [match.id, input.contractorId, input.state, licenseKey],
   );
   const detailCitationItems = Number(counts[0]?.count ?? "0");
   if (!Number.isSafeInteger(detailCitationItems) || detailCitationItems !== Number(match.n_citation_items)) {
     console.error("[osha] detail aggregate reconciliation failed", {
-      state: input.state, licenseKey: input.licenseKey,
+      state: input.state, licenseKey,
       expected: Number(match.n_citation_items), actual: detailCitationItems,
     });
     throw new OshaDetailUnavailableError("reconciliation_failed");
@@ -105,7 +107,7 @@ export async function loadPublicOshaInspectionDetails(input: {
         )
       ORDER BY i.open_date DESC NULLS LAST, i.activity_nr DESC
       LIMIT $9`,
-    [match.id, input.contractorId, input.state, input.licenseKey, matches[0].osha_activity_nrs, cursor !== null, cursor?.openDate ?? null, cursor?.activityNumber ?? null, OSHA_INSPECTION_DETAILS_PAGE_SIZE + 1],
+    [match.id, input.contractorId, input.state, licenseKey, matches[0].osha_activity_nrs, cursor !== null, cursor?.openDate ?? null, cursor?.activityNumber ?? null, OSHA_INSPECTION_DETAILS_PAGE_SIZE + 1],
   );
   const inspectionCounts = await run<QueryResultRow & { count: string }>(
     `SELECT count(*)::text AS count FROM contractor_osha_inspections i
@@ -113,7 +115,7 @@ export async function loadPublicOshaInspectionDetails(input: {
       WHERE b.public_match_id = $1::uuid AND b.contractor_id = $2::uuid
         AND b.state = $3 AND b.license_key = $4
         AND i.activity_nr = ANY(string_to_array(replace($5::text, ' ', ''), ';'))`,
-    [match.id, input.contractorId, input.state, input.licenseKey, matches[0].osha_activity_nrs],
+    [match.id, input.contractorId, input.state, licenseKey, matches[0].osha_activity_nrs],
   );
   const hasMore = rows.length > OSHA_INSPECTION_DETAILS_PAGE_SIZE;
   const pageRows = rows.slice(0, OSHA_INSPECTION_DETAILS_PAGE_SIZE);
@@ -131,7 +133,7 @@ export async function loadPublicOshaInspectionDetails(input: {
         AND c.activity_nr = i.activity_nr
         AND i.activity_nr = ANY(string_to_array(replace(m.osha_activity_nrs, ' ', ''), ';'))
       ORDER BY c.inspection_id, c.citation_id`,
-    [ids, match.id, input.contractorId, input.state, input.licenseKey],
+    [ids, match.id, input.contractorId, input.state, licenseKey],
   ) : [];
   const citationsByInspection = new Map<string, OshaCitationDetail[]>();
   for (const citation of citationRows) {

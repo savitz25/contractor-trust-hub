@@ -26,7 +26,10 @@ test("claim intake flag is decoupled from profile and response publication", () 
   // ATH-NEON-001 replaced the two-fetch Promise.all with one public-state fetch; the invariant is unchanged:
   // publication is gated by the exact claimable profile, never by the claim-intake rollout flag.
   // (Stale assertion was failing on clean main 9b6ee8e; updated in ATH-CLAIM-V2-001R4.)
-  assert.match(page, /const publicState = claimProfile \? await getPublicContractorState\(claimProfile\.id\) : null/);
+  // Publication is still the exact claimable profile's Ask state, never the claim-intake flag.
+  // The fetch is started before the database session and awaited after it.
+  assert.match(page, /const publicStatePromise = claimProfile \? getPublicContractorState\(claimProfile\.id\) : Promise\.resolve\(null\)/);
+  assert.match(page, /const publicState = await publicStatePromise/);
   assert.doesNotMatch(page, /publicState = (customerRolloutEnabled|showClaimCta)/);
   assert.match(page, /businessReplies\?\.replies\.length/);
 });
