@@ -3,7 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { watchContractor, unwatchContractor, loadStore } from "@/lib/projects/store";
 
-/** Reuses the existing Watch list (Saved Research). No new persistence system. */
+/** Search-result Watch. Uses the same Watch list as the profile Watch control.
+ *  A Save is a separate Saved contractors action and is not started here. */
 export function SaveToResearch({
   slug,
   name,
@@ -15,10 +16,10 @@ export function SaveToResearch({
   licenseKey?: string | null;
   licenseStatus?: string | null;
 }) {
-  const [saved, setSaved] = useState(false);
+  const [watching, setWatching] = useState(false);
 
   useEffect(() => {
-    setSaved(loadStore().watches.some((w) => w.slug === slug));
+    setWatching(loadStore().watches.some((w) => w.slug === slug));
   }, [slug]);
 
   return (
@@ -26,14 +27,19 @@ export function SaveToResearch({
       type="button"
       className="cth-result-secondary"
       data-search-action="save"
-      aria-pressed={saved}
+      aria-pressed={watching}
+      aria-label={
+        watching
+          ? `Stop watching ${name}. Currently saved on this device.`
+          : `Watch ${name}. Save on this device to re-check later.`
+      }
       onClick={() => {
-        if (saved) unwatchContractor(slug);
+        if (watching) unwatchContractor(slug);
         else watchContractor({ slug, name, licenseKey, licenseStatus });
-        setSaved(loadStore().watches.some((w) => w.slug === slug));
+        setWatching(loadStore().watches.some((w) => w.slug === slug));
       }}
     >
-      {saved ? "Saved to research" : "Save to research"}
+      {watching ? "Watching" : "Watch this contractor"}
     </button>
   );
 }

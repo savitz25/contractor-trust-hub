@@ -1,13 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { PROJECT_TYPES } from "@/lib/plan/project-types";
 import { loadPropertyContext } from "@/lib/property/session";
 import { PROTECTION_DISCLAIMER } from "@/lib/projects/disclaimers";
+import {
+  PROJECT_CREATE_IDEMPOTENCY_HEADER,
+  newProjectCreateIdempotencyKey,
+} from "@/lib/projects/idempotency";
 import { createProject, listProjects } from "@/lib/projects/store";
-import type { Project, ProjectStatus } from "@/lib/projects/types";
+import type { CreateProjectInput, Project, ProjectStatus } from "@/lib/projects/types";
 
 const STATUS_LABEL: Record<ProjectStatus, string> = {
   planning: "Planning",
@@ -22,6 +26,9 @@ export function ProjectsListClient() {
   const [title, setTitle] = useState("");
   const [projectType, setProjectType] = useState(sp.get("type") || "kitchen_remodel");
   const [flash, setFlash] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const creatingRef = useRef(false);
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   const refresh = () => setProjects(listProjects());
 
@@ -33,9 +40,14 @@ export function ProjectsListClient() {
     }
   }, [sp, title]);
 
-  const create = () => {
+  const create = async () => {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
+    setCreating(true);
+    const idempotencyKey = idempotencyKeyRef.current ?? newProjectCreateIdempotencyKey();
+    idempotencyKeyRef.current = idempotencyKey;
     const prop = loadPropertyContext();
-    const p = createProject({
+    const input: CreateProjectInput = {
       title: title || undefined,
       projectType,
       zip: sp.get("zip") || prop?.zip,
@@ -46,7 +58,26 @@ export function ProjectsListClient() {
       contractorSlug: sp.get("contractor") || undefined,
       contractorName: sp.get("name") || undefined,
       watchContractor: sp.get("watch") === "1",
-    });
+      idempotencyKey,
+    };
+    let serverId: string | undefined;
+    try {
+      const response = await fetch("/api/projects", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          [PROJECT_CREATE_IDEMPOTENCY_HEADER]: idempotencyKey,
+        },
+        body: JSON.stringify(input),
+      });
+      if (response.ok) {
+        const payload = (await response.json()) as { project?: { id?: string } };
+        if (payload.project?.id) serverId = payload.project.id;
+      }
+    } catch {
+      // Guest create still completes on this device if the request fails.
+    }
+    const p = createProject({ ...input, id: serverId });
     setFlash(`Created “${p.title}”`);
     setTitle("");
     refresh();
@@ -96,10 +127,12 @@ export function ProjectsListClient() {
           </div>
           <button
             type="button"
-            onClick={create}
-            className="mt-3 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-sm font-semibold text-white"
+            onClick={() => void create()}
+            disabled={creating}
+            aria-busy={creating}
+            className="mt-3 rounded-xl bg-[var(--navy)] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
           >
-            Create protected project
+            {creating ? "Creating project…" : "Create protected project"}
           </button>
           {flash ? <p className="mt-2 text-xs text-emerald-800">{flash}</p> : null}
         </div>

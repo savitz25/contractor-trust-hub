@@ -150,7 +150,7 @@ export async function pushMyContractorWorkspace(
         if (result.error === "stale_after_delete" || result.error === "recreate_required") {
           return "skipped";
         }
-        return "error";
+        return result.error === "table_missing" ? "skipped" : "error";
       }
       writeWorkspaceGeneration(userId, result.deletionGeneration);
       return "ok";
@@ -189,6 +189,13 @@ export async function recreateMyContractorWorkspace(userId: string): Promise<Syn
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pushBlockedUntilEdit = false;
 let deleteInProgress = false;
+let pushResultListener: ((result: SyncPushResult) => void) | null = null;
+
+export function registerMyContractorCloudPushResult(
+  listener: ((result: SyncPushResult) => void) | null,
+): void {
+  pushResultListener = listener;
+}
 
 export function cancelMyContractorCloudPush(): void {
   if (pushTimer) {
@@ -220,7 +227,12 @@ export function scheduleMyContractorCloudPush(userId: string, state: MyContracto
   if (pushTimer) clearTimeout(pushTimer);
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    if (pushBlockedUntilEdit || deleteInProgress || !syncStillBound(userId, epoch)) return;
-    void pushMyContractorWorkspace(userId, state, epoch);
+    if (pushBlockedUntilEdit || deleteInProgress || !syncStillBound(userId, epoch)) {
+      pushResultListener?.("skipped");
+      return;
+    }
+    void pushMyContractorWorkspace(userId, state, epoch).then((result) => {
+      pushResultListener?.(result);
+    });
   }, 800);
 }
