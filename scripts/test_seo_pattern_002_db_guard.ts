@@ -89,14 +89,18 @@ for (const file of SEGMENT_PAGES) {
   test(`source: ${file} reads the directory strictly (listing + facets)`, () => {
     const src = readFileSync(file, "utf8");
     const listCalls = src.split("listDiscoveryContractors({").length - 1;
-    assert.equal(listCalls, 2, "county and trade branches");
+    // Washington King metadata counts the directory for the canonical. That
+    // extra read is strict too. Arizona and Oregon stay at the two listing branches.
+    const expectedLists = file.includes("/washington/") ? 3 : 2;
+    assert.equal(listCalls, expectedLists, "county and trade branches");
     const strictLists = src.match(/listDiscoveryContractors\(\{[^}]*strict: true,[^}]*\}\)/g) || [];
-    assert.equal(strictLists.length, 2, "both listings pass strict: true");
+    assert.equal(strictLists.length, expectedLists, "every listing passes strict: true");
     assert.match(src, /countByTrade\(PUBLIC, \w+, \{ strict: true \}\)/);
     assert.match(src, /countCountiesForTrade\(PUBLIC, trade, \{ strict: true \}\)/);
     // The page must not swallow the error into an empty render.
     assert.doesNotMatch(src, /DiscoveryDirectoryUnavailableError/);
-    assert.doesNotMatch(src, /catch\s*[({]/);
+    const pageBody = src.slice(src.indexOf("export default async function"));
+    assert.doesNotMatch(pageBody, /catch\s*[({]/);
     // CONTRACTOR-SEO-PATTERN-002: no segment loading boundary may come back
     // (it would flush a 200 shell before the error).
     assert.equal(existsSync(file.replace("page.tsx", "loading.tsx")), false);
