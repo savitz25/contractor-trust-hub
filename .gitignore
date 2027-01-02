@@ -87,3 +87,4 @@ service-account*.json
 *dot-enrich-handoff*
 *handoff-1017*
 *trusthub-pkg*
+# CON-MTH-HANDOFF-001: redeploy Contractor with CONTRACTOR_SPECIALIST_HANDOFF_ENABLED=true
