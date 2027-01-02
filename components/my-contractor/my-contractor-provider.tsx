@@ -9,6 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { resetTrustHubUser } from "@/lib/analytics/trusthub";
 import type { AuthChangeEvent, Session, User } from "@supabase/supabase-js";
 import { createBrowserSupabaseClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured, missingPublicSupabaseEnvNames } from "@/lib/supabase/config";
@@ -179,6 +180,7 @@ export function MyContractorProvider({ children }: { children: ReactNode }) {
     const flight = captureAccountFlight();
     const supabase = createBrowserSupabaseClient();
     await supabase?.auth.signOut();
+    resetTrustHubUser();
     if (!accountFlightApplies(flight)) return;
     setUser(null);
     handleContractorAuthIdentity(null);

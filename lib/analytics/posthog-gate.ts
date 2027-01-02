@@ -1,6 +1,6 @@
 /**
- * Concurrent callers await the same in-flight import.
- * They must not receive null merely because init has not finished.
+ * Concurrency-safe singleton loader.
+ * Callers during initialization await the same in-flight promise.
  */
 export function createPosthogClientGate<T>(load: () => Promise<T | null>) {
   let client: T | null = null;
@@ -29,5 +29,9 @@ export function createPosthogClientGate<T>(load: () => Promise<T | null>) {
     inflight = null;
   }
 
-  return { get, reset };
+  function peek(): T | null {
+    return client;
+  }
+
+  return { get, reset, peek };
 }

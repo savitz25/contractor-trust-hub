@@ -1,0 +1,30 @@
+name: PostHog privacy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  posthog-privacy:
+    # Playwright 1.56.1 supports Chromium on Ubuntu 24.04 (not 26.04).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Analytics privacy unit tests
+        run: npm run test:posthog-privacy
+      - name: Install Chromium for the real-SDK test
+        run: npx playwright install --with-deps chromium
+      - name: Real posthog-js browser test (offline, synthetic key)
+        run: npm run test:posthog-sdk-browser
