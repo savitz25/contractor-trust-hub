@@ -1,10 +1,19 @@
 import { NextResponse } from "next/server";
 import { sendMagicLinkEmail } from "@/lib/auth/email";
+import { allowMagicLinkRequest } from "@/lib/auth/request-link-limit";
 import { createMagicLink } from "@/lib/auth/session";
+import { abuseBucket, clientIp } from "@/lib/claim/start-core";
 import { absoluteUrl } from "@/lib/site";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+function genericResponse() {
+  return NextResponse.json({
+    ok: true,
+    message: "If we can send a sign-in link to that address, it will arrive by email (expires in about 30 minutes).",
+  });
+}
 
 export async function POST(request: Request) {
   let body: { email?: string };
@@ -18,19 +27,19 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Valid email required." }, { status: 400 });
   }
 
+  if (!allowMagicLinkRequest(abuseBucket(clientIp(request.headers)), email)) {
+    return genericResponse();
+  }
+
   try {
     const { token } = await createMagicLink(email);
     const magicUrl = absoluteUrl(`/api/auth/verify?token=${encodeURIComponent(token)}`);
-    const mail = await sendMagicLinkEmail({ to: email, magicUrl });
-    return NextResponse.json({
-      ok: true,
-      sent: mail.sent,
-      /** Only returned when email provider is not configured — for local/dev recovery */
-      previewUrl: mail.preview || undefined,
-      message: mail.sent
-        ? "Check your email for a sign-in link (expires in about 30 minutes)."
-        : "Email delivery is not configured on this environment. Use the preview link if shown, or set RESEND_API_KEY.",
-    });
+    try {
+      await sendMagicLinkEmail({ to: email, magicUrl });
+    } catch {
+      console.error("[auth/request-link] email delivery failed");
+    }
+    return genericResponse();
   } catch (e) {
     console.error("[auth/request-link]", e);
     return NextResponse.json(
