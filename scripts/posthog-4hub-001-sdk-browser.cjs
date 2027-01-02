@@ -24,13 +24,15 @@ if (!modulesDir) {
   console.error('posthog-js is not installed');
   process.exit(1);
 }
-const req = (name) => require(require.resolve(name, { paths: [webRoot, repoRoot] }));
+const EXTRA_MODULE_PATHS = (process.env.POSTHOG_4HUB_MODULE_PATHS || '').split(path.delimiter).filter(Boolean);
+// Optional extra lookup paths (for a checkout without Playwright installed locally).
+const req = (name) => require(require.resolve(name, { paths: [webRoot, repoRoot, ...EXTRA_MODULE_PATHS] }));
 const esbuild = req('esbuild');
 const { chromium } = req('playwright');
 
 const hubConfig = fs.readFileSync(path.join(dir, 'hub-config.ts'), 'utf8');
-const HUB = /ANALYTICS_HUB = '([a-z]+)'/.exec(hubConfig)[1];
-const HOST = /ANALYTICS_CANONICAL_HOST = '([^']+)'/.exec(hubConfig)[1];
+const HUB = /ANALYTICS_HUB = ["']([a-z]+)["']/.exec(hubConfig)[1];
+const HOST = /ANALYTICS_CANONICAL_HOST = ["']([^"']+)["']/.exec(hubConfig)[1];
 const IDENTIFY = /ANALYTICS_IDENTIFY_ALLOWED = true/.test(hubConfig);
 const KEY = 'phc_POSTHOG_4HUB_001_SYNTHETIC_OFFLINE_ONLY';
 const COLLECTOR = 'https://collector.invalid';

@@ -441,3 +441,14 @@ test('SDK config: campaign params never saved; heatmaps, surveys, dead clicks, e
   assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskTextSelector, '*');
   assert.equal(POSTHOG_INIT_CONFIG.session_recording.maskAllInputs, true);
 });
+
+test('value-bearing SDK fields never leave the browser', () => {
+  for (const event of ['$pageview', '$autocapture', '$pageleave']) {
+    const out = sanitizeCaptureResult({
+      event,
+      properties: { token: 't', $input_value: 'MARK_input', $el_value: 'MARK_value', $el_input_value: 'MARK_el' },
+    });
+    const json = JSON.stringify(out);
+    assert.equal(/MARK_/.test(json), false, `${event}: ${json}`);
+  }
+});

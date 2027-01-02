@@ -17,9 +17,10 @@ const repoRoot = path.resolve(__dirname, '..');
 const webRoot = fs.existsSync(path.join(repoRoot, 'apps/web/src/lib/analytics/hub-config.ts')) ? path.join(repoRoot, 'apps/web') : repoRoot;
 const srcRoot = fs.existsSync(path.join(webRoot, 'src/lib/analytics')) ? path.join(webRoot, 'src') : webRoot;
 const hubConfig = fs.readFileSync(path.join(srcRoot, 'lib/analytics/hub-config.ts'), 'utf8');
-const HUB = /ANALYTICS_HUB = '([a-z]+)'/.exec(hubConfig)[1];
-const HOST = /ANALYTICS_CANONICAL_HOST = '([^']+)'/.exec(hubConfig)[1];
-const { chromium } = require(require.resolve('playwright', { paths: [webRoot, repoRoot] }));
+const HUB = /ANALYTICS_HUB = ["']([a-z]+)["']/.exec(hubConfig)[1];
+const HOST = /ANALYTICS_CANONICAL_HOST = ["']([^"']+)["']/.exec(hubConfig)[1];
+const EXTRA_MODULE_PATHS = (process.env.POSTHOG_4HUB_MODULE_PATHS || '').split(path.delimiter).filter(Boolean);
+const { chromium } = require(require.resolve('playwright', { paths: [webRoot, repoRoot, ...EXTRA_MODULE_PATHS] }));
 
 const LOCAL = (process.env.LOCAL_PROD_URL || 'http://127.0.0.1:3311').replace(/\/$/, '');
 const COLLECTOR = 'https://collector.invalid';

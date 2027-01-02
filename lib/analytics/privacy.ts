@@ -127,6 +127,9 @@ export const FORBIDDEN_EVENT_KEYS = [
   'error_message',
   'error_description',
   'handoff',
+  '$input_value',
+  'input_value',
+  '$el_value',
 ] as const;
 
 /** SDK ingest fields. Stripping `token` makes posthog-js drop the event. */
@@ -808,8 +811,15 @@ function sanitizeUrlProperties(target: Record<string, unknown>): void {
   scrubCampaignProperties(target);
 }
 
+const SDK_VALUE_KEYS = new Set(['$input_value', '$el_value', '$el_input_value']);
+
 function deleteForbiddenKeys(properties: Record<string, unknown>): void {
   for (const key of Object.keys(properties)) {
+    // Value-bearing SDK fields never leave the browser, even though other `$` keys are kept.
+    if (SDK_VALUE_KEYS.has(key.toLowerCase())) {
+      delete properties[key];
+      continue;
+    }
     if (isPosthogReservedKey(key)) continue;
     const lower = key.toLowerCase();
     if ((FORBIDDEN_EVENT_KEYS as readonly string[]).includes(lower)) delete properties[key];
