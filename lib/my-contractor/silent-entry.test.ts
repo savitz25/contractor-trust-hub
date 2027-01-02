@@ -8,15 +8,19 @@ import {
   BEGIN_PATH,
   WORKSPACE_PATH,
   askSignedOutSignInUrl,
+  classifyAuthSessionRead,
+  classifyRevocationForSilentEntry,
+  hasSpecialistAuthCookie,
   resolveSilentEntry,
   silentEntryEnabled,
   silentEntryHandlesPath,
+  silentEntryRequestIsPrefetch,
   silentEntryRoutePlan,
 } from "./silent-entry";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const ready = {
-  hasLocalSession: false,
+  session: "signed-out" as const,
   silentEnabled: true,
   sessionCheckReady: true,
   attemptCookie: null,
@@ -47,7 +51,9 @@ test("a valid Ask session check is the existing begin path", () => {
 });
 
 test("an existing specialist session does not start the check", () => {
-  assert.equal(resolveSilentEntry({ ...ready, hasLocalSession: true }).action, "render");
+  const decision = resolveSilentEntry({ ...ready, session: "verified", attemptCookie: "1" });
+  assert.equal(decision.action, "render");
+  assert.equal(silentEntryRoutePlan(decision).setAttemptCookie, false);
 });
 
 test("signed-out fallback is the central Ask sign-in with a fixed return", () => {
@@ -94,4 +100,92 @@ test("revoke verifier is not gated by the silent-entry flag", () => {
   const source = readFileSync(join(root, "lib/my-contractor/linking/specialist-revocation.ts"), "utf8");
   assert.match(source, /export function productionRevokeVerifier/);
   assert.equal(source.includes("CONTRACTOR_ASK_SILENT_ENTRY_ENABLED"), false);
+});
+
+test("a present auth cookie is not a verified session", () => {
+  assert.equal(hasSpecialistAuthCookie(["sb-jhjztnisugdsuliriajp-auth-token"]), true);
+  assert.deepEqual(
+    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: null }),
+    { outcome: "signed-out", reason: "expired" },
+  );
+  assert.equal(resolveSilentEntry(ready).action, "begin");
+});
+
+test("expired, malformed, revoked, and missing cookies are signed out", () => {
+  assert.deepEqual(
+    classifyAuthSessionRead({ cookiePresent: false, userPresent: false, error: { message: "network down" } }),
+    { outcome: "signed-out", reason: "missing" },
+  );
+  assert.equal(
+    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { message: "Auth session missing!" } }).reason,
+    "malformed",
+  );
+  assert.equal(
+    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { message: "Refresh token not found" } }).reason,
+    "expired",
+  );
+  assert.equal(
+    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { code: "invalid_jwt" } }).reason,
+    "malformed",
+  );
+  assert.equal(
+    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { code: "user_banned" } }).reason,
+    "revoked",
+  );
+  const signedOut = resolveSilentEntry({ ...ready, attemptCookie: "1" });
+  assert.equal(signedOut.action, "ask-sign-in");
+  assert.equal(silentEntryRoutePlan(signedOut).setAttemptCookie, false);
+});
+
+test("an unreadable session or revocation store does not start begin", () => {
+  assert.equal(
+    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, thrown: new Error("fetch failed") }).outcome,
+    "indeterminate",
+  );
+  assert.equal(
+    classifyAuthSessionRead({ cookiePresent: true, userPresent: true, error: { message: "jwt expired" } }).outcome,
+    "indeterminate",
+  );
+  for (const reason of ["LINK_QUERY_FAILED", "LINK_STORE_UNAVAILABLE", "LINK_AMBIGUOUS"]) {
+    const revocation = classifyRevocationForSilentEntry({ ok: false, reason });
+    assert.equal(revocation.state, "indeterminate");
+    assert.equal(resolveSilentEntry({ ...ready, session: revocation.state, attemptCookie: "1" }).action, "render");
+  }
+  for (const reason of ["LINK_REVOKED", "SESSION_GENERATION_MISMATCH", "SESSION_REVOKED_BEFORE_IAT", "LINK_MISSING", "LINK_UNREADABLE"]) {
+    assert.equal(classifyRevocationForSilentEntry({ ok: false, reason }).state, "signed-out");
+  }
+  assert.equal(classifyRevocationForSilentEntry({ ok: true, reason: "ALLOW" }).state, "verified");
+});
+
+test("prefetch does not read the session or consume an attempt", () => {
+  assert.equal(silentEntryRequestIsPrefetch(new Headers({ purpose: "prefetch" })), true);
+  assert.equal(silentEntryRequestIsPrefetch(new Headers({ "x-middleware-prefetch": "1" })), true);
+  assert.equal(silentEntryRequestIsPrefetch(new Headers({ purpose: "navigation" })), false);
+  const page = readFileSync(join(root, "app/my-contractor/page.tsx"), "utf8");
+  const route = readFileSync(join(root, "app/api/specialist-identity/silent-entry/route.ts"), "utf8");
+  const reader = readFileSync(join(root, "lib/my-contractor/silent-entry-session.ts"), "utf8");
+  const chip = readFileSync(join(root, "components/my-contractor/account-header-chip.tsx"), "utf8");
+  const header = readFileSync(join(root, "components/layout/SiteHeader.tsx"), "utf8");
+  assert.ok(page.indexOf("silentEntryRequestIsPrefetch(") < page.indexOf("readSilentEntrySession("));
+  assert.equal(page.includes("hasSpecialistAuthCookie"), false);
+  assert.equal(page.includes("hasLocalSession"), false);
+  assert.ok(route.indexOf("silentEntryRequestIsPrefetch(") < route.indexOf("readSilentEntrySession("));
+  assert.match(route, /status: 204/);
+  assert.equal(route.includes("signOut"), false);
+  assert.equal(route.includes("hasSpecialistAuthCookie"), false);
+  assert.match(reader, /customerResearchDecisionFromLink/);
+  assert.match(reader, /contractor_user_id/);
+  assert.match(reader, /revoked_before_at/);
+  assert.match(reader, /linkReadWhenIdentityReaderUnavailable/);
+  assert.equal(reader.includes("signOut"), false);
+  assert.ok(reader.indexOf('reason: "missing"') < reader.indexOf(".auth.getUser"));
+  assert.equal(chip.includes("next/link"), false);
+  assert.equal(chip.includes("silent-entry"), false);
+  assert.equal(chip.includes("/api/specialist-identity/begin"), false);
+  assert.match(chip, /<a[\s\S]*href=\{model\.href\}/);
+  const workspaceLinks = header.split('href="/my-contractor"');
+  assert.equal(workspaceLinks.length, 4);
+  for (const part of workspaceLinks.slice(0, 3)) {
+    assert.match(part.slice(-160), /prefetch=\{false\}/);
+  }
 });

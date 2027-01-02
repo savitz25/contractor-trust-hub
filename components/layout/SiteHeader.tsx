@@ -103,6 +103,7 @@ export function SiteHeader() {
 
           <div className="th-header-actions">
             <Link
+              prefetch={false}
               href="/my-contractor"
               data-entry-path="header-my-contractor"
               className="th-btn-primary"
@@ -115,6 +116,7 @@ export function SiteHeader() {
 
           <div className="th-header-mobile-actions">
             <Link
+              prefetch={false}
               href="/my-contractor"
               data-entry-path="header-my-contractor"
               className="th-btn-primary !h-11 !px-1.5 !text-xs"
@@ -154,6 +156,7 @@ export function SiteHeader() {
           >
             <nav aria-label="Mobile" className="flex flex-col">
               <Link
+                prefetch={false}
                 href="/my-contractor"
                 data-entry-path="header-my-contractor"
                 className="th-btn-primary mb-3 w-full"

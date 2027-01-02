@@ -2,12 +2,13 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import { productionLinkingStatus } from "@/lib/my-contractor/linking/specialist-identity-production";
+import { readSilentEntrySession } from "@/lib/my-contractor/silent-entry-session";
 import {
   SILENT_ENTRY_ATTEMPT_COOKIE,
   SILENT_ENTRY_ATTEMPT_MAX_AGE,
-  hasSpecialistAuthCookie,
   resolveSilentEntry,
   silentEntryEnabled,
+  silentEntryRequestIsPrefetch,
   silentEntryRoutePlan,
 } from "@/lib/my-contractor/silent-entry";
 
@@ -15,9 +16,21 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
+  if (silentEntryRequestIsPrefetch(request.headers)) {
+    return new NextResponse(null, {
+      status: 204,
+      headers: {
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Robots-Tag": "noindex",
+      },
+    });
+  }
+
+  const session = await readSilentEntrySession();
   const jar = await cookies();
   const decision = resolveSilentEntry({
-    hasLocalSession: hasSpecialistAuthCookie(jar.getAll().map((cookie) => cookie.name)),
+    session: session.state,
     silentEnabled: silentEntryEnabled(process.env),
     sessionCheckReady: productionLinkingStatus(process.env).ok,
     attemptCookie: jar.get(SILENT_ENTRY_ATTEMPT_COOKIE)?.value ?? null,
