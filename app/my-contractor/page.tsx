@@ -1,10 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { cookies, headers } from "next/headers";
+import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { SavedContractorsClient } from "@/components/saved/SavedContractorsClient";
 import { AuthCallbackError } from "@/components/my-contractor/auth-callback-error";
 import { GuestContractorHq } from "@/components/my-contractor/guest-contractor-hq";
 import { ReturnToMyTrustHub } from "@/components/my-contractor/return-to-my-trusthub";
+import { productionLinkingStatus } from "@/lib/my-contractor/linking/specialist-identity-production";
+import { readSilentEntrySession } from "@/lib/my-contractor/silent-entry-session";
+import {
+  SILENT_ENTRY_ATTEMPT_COOKIE,
+  SILENT_ENTRY_ROUTE,
+  resolveSilentEntry,
+  silentEntryEnabled,
+  silentEntryRequestIsPrefetch,
+} from "@/lib/my-contractor/silent-entry";
 import { MY_TRUSTHUB_ACCOUNT_HREF, ONE_ACCOUNT_PRESENTATION, workspaceSyncCopy } from "@/lib/my-trusthub/one-account";
 import { pageMetadata } from "@/lib/seo/page-meta";
 
@@ -32,6 +43,21 @@ export default async function MyContractorPage({
 }: {
   searchParams: Promise<{ auth?: string }>;
 }) {
+  const prefetch = silentEntryRequestIsPrefetch(await headers());
+  if (!prefetch) {
+    const session = await readSilentEntrySession();
+    const jar = await cookies();
+    const decision = resolveSilentEntry({
+      session: session.state,
+      silentEnabled: silentEntryEnabled(process.env),
+      sessionCheckReady: productionLinkingStatus(process.env).ok,
+      attemptCookie: jar.get(SILENT_ENTRY_ATTEMPT_COOKIE)?.value ?? null,
+      preserveGuest: false,
+    });
+    if (decision.action !== "render") {
+      redirect(SILENT_ENTRY_ROUTE);
+    }
+  }
   const sync = workspaceSyncCopy();
   const authFailed = (await searchParams).auth === "error";
   return (

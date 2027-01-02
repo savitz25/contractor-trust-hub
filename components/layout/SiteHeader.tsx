@@ -5,17 +5,11 @@ import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 import { BrandLogo } from "@/components/BrandLogo";
 import { HeaderMenus } from "@/components/layout/HeaderMenus";
+import { AccountHeaderChip } from "@/components/my-contractor/account-header-chip";
+import { useMyContractor } from "@/components/my-contractor/my-contractor-provider";
 import { SwitchHubMenu } from "@/components/network/SwitchHubMenu";
+import { accountHeaderModel, accountIdentity } from "@/lib/my-contractor/account-header";
 import { MOBILE_GROUPS } from "@/lib/nav/header-nav";
-const CANONICAL_ACCOUNT_HREF = "https://www.asktrusthub.com/my/sign-in";
-
-function AccountMark() {
-  return (
-    <svg className="h-5 w-5" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-      <path d="M10 2.5 16 5v5.2c0 3.2-2.4 5.5-6 6.8-3.6-1.3-6-3.6-6-6.8V5l6-2.5Z" />
-    </svg>
-  );
-}
 
 function drawerPurpose(item: { href: string; label: string; hint?: string }) {
   if (item.href === "/account" && item.label === "Account") {
@@ -54,6 +48,13 @@ function MenuIcon({ open }: { open: boolean }) {
 
 export function SiteHeader() {
   const pathname = usePathname() || "/";
+  const session = useMyContractor();
+  const identity = accountIdentity(session.user);
+  const account = accountHeaderModel({
+    loading: session.loading,
+    name: identity.name,
+    email: identity.email,
+  });
   const [open, setOpen] = useState(false);
   const drawerId = useId();
   const menuRef = useRef<HTMLButtonElement>(null);
@@ -86,11 +87,11 @@ export function SiteHeader() {
         <div className="th-header-inner th-shell">
           <Link
             href="/"
-            className="th-logo-lockup no-underline"
+            className="th-logo-lockup no-underline max-lg:!min-w-0 max-lg:!max-w-[11rem] max-lg:!shrink"
             aria-label="Contractor Trust Hub home"
           >
             <BrandLogo
-              className="th-header-logo"
+              className="th-header-logo max-lg:!h-auto max-lg:!w-full max-lg:!max-w-full"
               height={36}
               priority
               surface="onLight"
@@ -102,41 +103,27 @@ export function SiteHeader() {
 
           <div className="th-header-actions">
             <Link
-              href="/verify"
-              data-entry-path="header-verify"
+              prefetch={false}
+              href="/my-contractor"
+              data-entry-path="header-my-contractor"
               className="th-btn-primary"
             >
-              Verify
+              My Contractor
             </Link>
-            <a
-              href={CANONICAL_ACCOUNT_HREF}
-              data-entry-path="header-my-trusthub"
-              data-mth-account-entry="sign-in"
-              className="inline-flex min-h-11 items-center rounded-xl border border-[var(--border)] bg-white px-3 text-sm font-semibold text-[var(--navy)] no-underline"
-            >
-              My TrustHub
-            </a>
+            <AccountHeaderChip model={account} variant="full" />
             <SwitchHubMenu />
           </div>
 
           <div className="th-header-mobile-actions">
             <Link
-              href="/verify"
-              data-entry-path="header-verify-mobile"
-              className="th-btn-primary"
+              prefetch={false}
+              href="/my-contractor"
+              data-entry-path="header-my-contractor"
+              className="th-btn-primary !h-11 !px-1.5 !text-xs"
             >
-              Verify
+              My Contractor
             </Link>
-            <a
-              href={CANONICAL_ACCOUNT_HREF}
-              data-entry-path="header-my-trusthub-mobile"
-              data-mth-account-entry="sign-in"
-              className="th-btn-icon"
-              aria-label="My TrustHub"
-              title="My TrustHub — sign in to your account"
-            >
-              <AccountMark />
-            </a>
+            <AccountHeaderChip model={account} variant="mobile" />
             <button
               ref={menuRef}
               type="button"
@@ -169,22 +156,15 @@ export function SiteHeader() {
           >
             <nav aria-label="Mobile" className="flex flex-col">
               <Link
-                href="/verify"
-                data-entry-path="header-mobile-verify"
+                prefetch={false}
+                href="/my-contractor"
+                data-entry-path="header-my-contractor"
                 className="th-btn-primary mb-3 w-full"
                 onClick={() => setOpen(false)}
               >
-                Verify a contractor
+                My Contractor
               </Link>
-              <a
-                href={CANONICAL_ACCOUNT_HREF}
-                data-entry-path="header-my-trusthub-drawer"
-                data-mth-account-entry="sign-in"
-                className="th-drawer-link"
-                onClick={() => setOpen(false)}
-              >
-                My TrustHub
-              </a>
+              <AccountHeaderChip model={account} variant="drawer" onNavigate={() => setOpen(false)} />
               {MOBILE_GROUPS.map((group) => (
                 <div key={group.id} className="py-1.5">
                   <p className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[var(--muted)]">
