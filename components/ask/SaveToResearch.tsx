@@ -19,7 +19,10 @@ export function SaveToResearch({
   const [watching, setWatching] = useState(false);
 
   useEffect(() => {
-    setWatching(loadStore().watches.some((w) => w.slug === slug));
+    const sync = () => setWatching(loadStore().watches.some((w) => w.slug === slug));
+    sync();
+    window.addEventListener("cth-projects-change", sync);
+    return () => window.removeEventListener("cth-projects-change", sync);
   }, [slug]);
 
   return (

@@ -20,6 +20,8 @@ test("middleware matcher excludes specialist-identity and still covers other /ap
   assert.equal(re.test("/api/specialist-identity"), false);
   assert.equal(re.test("/api/specialist-identity/consume"), false);
   assert.equal(re.test("/api/specialist-identity/revoke"), false);
+  assert.equal(re.test("/api/specialist-identity/begin"), false);
+  assert.equal(re.test("/api/specialist-identity/arrive"), false);
   assert.equal(re.test("/api/auth/me"), true);
   assert.equal(re.test("/account"), true);
   assert.equal(re.test("/my-contractor"), true);

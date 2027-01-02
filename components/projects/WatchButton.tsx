@@ -37,7 +37,9 @@ export function WatchButton({
 
   useEffect(() => {
     setMounted(true);
-    setWatching(isWatching(slug));
+    const sync = () => setWatching(isWatching(slug));
+    sync();
+    window.addEventListener("cth-projects-change", sync);
     // On open: detect local snapshot changes (not live government monitoring)
     if (isWatching(slug)) {
       const alerts = checkWatchAgainstSnapshot({
@@ -56,6 +58,7 @@ export function WatchButton({
         setTimeout(() => setFlash(null), 4500);
       }
     }
+    return () => window.removeEventListener("cth-projects-change", sync);
   }, [slug, name, licenseStatus, entityStatus, disciplineCount]);
 
   const toggle = () => {
