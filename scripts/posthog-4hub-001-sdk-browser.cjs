@@ -158,9 +158,18 @@ async function storageState(page) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-// A human visitor baseline: Playwright's headless shell reports navigator.webdriver = true even with
-// --disable-blink-features=AutomationControlled, which the gate (correctly) treats as automated.
-const HUMAN_BASELINE = "Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true })";
+// A human visitor baseline. Playwright's headless shell (used in CI) reports navigator.webdriver = true
+// and a "HeadlessChrome" brand in navigator.userAgentData even when the user agent is overridden.
+// Our gate and posthog-js's own bot filter (correctly) treat that as automated, so the enabled-path
+// scenarios present a normal desktop Chrome. The automated-browser scenario still sets webdriver = true.
+const HUMAN_BASELINE = [
+  "Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true });",
+  'if (navigator.userAgentData) {',
+  "  const brands = [{ brand: 'Google Chrome', version: '131' }, { brand: 'Chromium', version: '131' }, { brand: 'Not_A Brand', version: '24' }];",
+  "  const data = { brands, mobile: false, platform: 'Windows', getHighEntropyValues: async () => ({ brands, mobile: false, platform: 'Windows' }), toJSON: () => ({ brands, mobile: false, platform: 'Windows' }) };",
+  "  Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => data, configurable: true });",
+  '}',
+].join('\n');
 
 const results = [];
 function check(name, ok, detail) {
