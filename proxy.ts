@@ -40,7 +40,7 @@ export async function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     // Keep /api/* on this matcher so updateSession can refresh existing sb-*
-    // cookies. Exclude specialist-identity so consume/revoke never inherit
+    // cookies. Exclude specialist-identity so begin/arrive/consume/revoke never inherit
     // leftover Account A cookies from middleware refresh.
     "/((?!_next/static|_next/image|favicon.ico|api/specialist-identity(?:/|$)).*)",
   ],
