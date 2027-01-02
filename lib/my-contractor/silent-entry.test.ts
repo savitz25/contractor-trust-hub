@@ -27,6 +27,17 @@ const ready = {
   preserveGuest: false,
 };
 
+function classifiedReason(input: {
+  cookiePresent: boolean;
+  userPresent: boolean;
+  error?: unknown;
+  thrown?: unknown;
+}): string {
+  const result = classifyAuthSessionRead(input);
+  if (result.outcome === "continue") return "continue";
+  return result.reason;
+}
+
 test("silent-entry flag is exact true and defaults off", () => {
   assert.equal(silentEntryEnabled({}), false);
   assert.equal(silentEntryEnabled({ CONTRACTOR_ASK_SILENT_ENTRY_ENABLED: "TRUE" }), false);
@@ -117,19 +128,19 @@ test("expired, malformed, revoked, and missing cookies are signed out", () => {
     { outcome: "signed-out", reason: "missing" },
   );
   assert.equal(
-    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { message: "Auth session missing!" } }).reason,
+    classifiedReason({ cookiePresent: true, userPresent: false, error: { message: "Auth session missing!" } }),
     "malformed",
   );
   assert.equal(
-    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { message: "Refresh token not found" } }).reason,
+    classifiedReason({ cookiePresent: true, userPresent: false, error: { message: "Refresh token not found" } }),
     "expired",
   );
   assert.equal(
-    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { code: "invalid_jwt" } }).reason,
+    classifiedReason({ cookiePresent: true, userPresent: false, error: { code: "invalid_jwt" } }),
     "malformed",
   );
   assert.equal(
-    classifyAuthSessionRead({ cookiePresent: true, userPresent: false, error: { code: "user_banned" } }).reason,
+    classifiedReason({ cookiePresent: true, userPresent: false, error: { code: "user_banned" } }),
     "revoked",
   );
   const signedOut = resolveSilentEntry({ ...ready, attemptCookie: "1" });
