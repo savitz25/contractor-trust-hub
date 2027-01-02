@@ -79,7 +79,7 @@ export const HANDOFF_ERROR_COPY: Record<string, { title: string; body: string }>
 };
 
 export function handoffErrorCopy(reason: string | null | undefined): { title: string; body: string } {
-  if (reason && HANDOFF_ERROR_COPY[reason]) return HANDOFF_ERROR_COPY[reason];
+  if (reason && Object.hasOwn(HANDOFF_ERROR_COPY, reason)) return HANDOFF_ERROR_COPY[reason];
   return {
     title: "Ask sign-in did not finish",
     body: `Contractor Trust Hub could not complete the Ask Trust Hub sign-in. ${RESTART_FROM_ASK}`,

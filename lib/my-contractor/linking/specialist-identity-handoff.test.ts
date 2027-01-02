@@ -175,19 +175,42 @@ test("begin stays closed unless the handoff flag is exactly true", () => {
     assert.equal(disabled.cookies.length, 0);
     assert.equal(disabled.headers["Cache-Control"], "no-store");
   }
+  const keys = pair();
   const wrongReturn = beginSpecialistHandoff({
     requestUrl: "https://www.contractortrusthub.com/api/specialist-identity/begin",
-    env: { CONTRACTOR_SPECIALIST_HANDOFF_ENABLED: "true" },
+    env: {
+      CONTRACTOR_SPECIALIST_HANDOFF_ENABLED: "true",
+      MTH_SPECIALIST_IDENTITY_VERIFY_KEY: keys.publicSpki,
+    },
   });
   assert.match(wrongReturn.location, /reason=claims_rejected/);
   assert.equal(wrongReturn.cookies.length, 0);
+
+  for (const verifyKey of [undefined, "", "   ", "not-a-key"] as const) {
+    const unconfigured = beginSpecialistHandoff({
+      requestUrl: "https://www.contractortrusthub.com/api/specialist-identity/begin?return=ask",
+      env: {
+        CONTRACTOR_SPECIALIST_HANDOFF_ENABLED: "true",
+        MTH_SPECIALIST_IDENTITY_VERIFY_KEY: verifyKey,
+      },
+      nonce: "should-not-be-used",
+    });
+    assert.equal(unconfigured.status, 303);
+    assert.match(unconfigured.location, /\/my-contractor\/handoff-error\?reason=linking_unconfigured/);
+    assert.equal(unconfigured.cookies.length, 0);
+    assert.equal(unconfigured.location.includes("asktrusthub.com/my/specialist-continue/mint"), false);
+  }
 });
 
 test("begin stores only the nonce hash and sends the raw nonce to Ask", () => {
   const nonce = "handoff-nonce-value-for-begin-test-0001";
+  const keys = pair();
   const started = beginSpecialistHandoff({
     requestUrl: "https://www.contractortrusthub.com/api/specialist-identity/begin?return=ask",
-    env: { CONTRACTOR_SPECIALIST_HANDOFF_ENABLED: "true" },
+    env: {
+      CONTRACTOR_SPECIALIST_HANDOFF_ENABLED: "true",
+      MTH_SPECIALIST_IDENTITY_VERIFY_KEY: keys.publicSpki,
+    },
     nonce,
   });
   const mint = new URL(started.location);
@@ -365,4 +388,9 @@ test("handoff error copy restarts from Ask and does not name nonce or assertion 
   for (const [reason, copy] of Object.entries(HANDOFF_ERROR_COPY)) {
     assert.equal(/nonce|cookie|assertion|signature/i.test(`${copy.title} ${copy.body}`), false, reason);
   }
+  const inherited = handoffErrorCopy("constructor");
+  const fallback = handoffErrorCopy(null);
+  assert.equal(inherited.title, fallback.title);
+  assert.equal(inherited.body, fallback.body);
+  assert.match(inherited.body, /Start again from Ask Trust Hub's My TrustHub menu/);
 });

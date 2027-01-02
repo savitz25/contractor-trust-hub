@@ -10,7 +10,10 @@ import {
   completeProductionSpecialistConsume,
   type ProductionConsumeCompletion,
 } from "./specialist-identity-complete";
-import type { ProductionConsumePorts } from "./specialist-identity-production";
+import {
+  productionLinkingStatus,
+  type ProductionConsumePorts,
+} from "./specialist-identity-production";
 import type { ConsumeSessionIssuePorts, SessionCookie } from "./specialist-identity-session";
 
 export const HANDOFF_NONCE_COOKIE = "__Host-cth-handoff-nonce";
@@ -145,8 +148,9 @@ export function beginSpecialistHandoff(input: {
   nonce?: string;
 }): BeginHandoffResult {
   const url = new URL(input.requestUrl);
-  if (!productionHandoffEnabled(input.env) || url.searchParams.get("return") !== "ask") {
-    const reason = !productionHandoffEnabled(input.env) ? "linking_disabled" : "claims_rejected";
+  const gate = productionLinkingStatus(input.env);
+  if (!gate.ok || url.searchParams.get("return") !== "ask") {
+    const reason = !gate.ok ? gate.reason : "claims_rejected";
     return {
       status: 303,
       location: new URL(handoffErrorLocation(reason), input.requestUrl).toString(),
