@@ -11,12 +11,16 @@ export const ANALYTICS_BRAND_TITLE = 'Contractor Trust Hub';
 export const ANALYTICS_IDENTIFY_ALLOWED = false;
 /** Session replay stays off for Contractor. */
 export const ANALYTICS_SESSION_REPLAY = false;
+/** Autocapture records only links and buttons, never their text. */
+export const ANALYTICS_AUTOCAPTURE_ELEMENT_ALLOWLIST: ReadonlyArray<'a' | 'button'> | null = ['a', 'button'];
 
 /** Pages whose document title can echo a question or search. */
 export const ANALYTICS_TITLE_REPLACED_PATHS: readonly string[] = ['/ask', '/search', '/verify', '/credentials'];
 
 /** Never collected, including after a client-side navigation. */
 export const ANALYTICS_EXCLUDED_PATHS: readonly string[] = ['/account/verify'];
+/** Filter query parameters whose presence means the page is never collected. */
+export const ANALYTICS_EXCLUDED_QUERY_KEYS: readonly string[] = [];
 /** Optional path-segment pattern that is never collected. */
 export const ANALYTICS_EXCLUDED_SEGMENT_PATTERN: RegExp | null = null;
 export const ANALYTICS_EXCLUDED_PATH_PREFIXES: readonly string[] = [

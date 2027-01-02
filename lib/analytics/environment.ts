@@ -12,6 +12,7 @@ import {
   ANALYTICS_CANONICAL_HOST,
   ANALYTICS_EXCLUDED_PATH_PREFIXES,
   ANALYTICS_EXCLUDED_PATHS,
+  ANALYTICS_EXCLUDED_QUERY_KEYS,
   ANALYTICS_EXCLUDED_SEGMENT_PATTERN,
 } from './hub-config';
 import { analyticsOptOutBlocks } from './privacy-choices';
@@ -173,8 +174,33 @@ export function isPosthogAuthPath(pathname: string | null | undefined): boolean 
   );
 }
 
+const EXCLUDED_QUERY_KEYS = new Set(ANALYTICS_EXCLUDED_QUERY_KEYS.map((key) => key.toLowerCase()));
+
+/** A page whose URL carries one of the hub's excluded filter parameters is never collected. */
+function hasExcludedQueryKey(value: string | null | undefined): boolean {
+  if (EXCLUDED_QUERY_KEYS.size === 0 || !value) return false;
+  const start = value.indexOf('?');
+  if (start < 0) return false;
+  try {
+    const params = new URLSearchParams(value.slice(start + 1).split('#')[0]);
+    for (const key of params.keys()) {
+      if (EXCLUDED_QUERY_KEYS.has(key.toLowerCase())) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/** Accepts a pathname, or a pathname with its query string. */
 export function isPosthogExcludedPath(pathname: string | null | undefined): boolean {
-  return isPosthogAdminPath(pathname) || isPosthogAuthPath(pathname);
+  return isPosthogAdminPath(pathname) || isPosthogAuthPath(pathname) || hasExcludedQueryKey(pathname);
+}
+
+/** The current page's path and query, for exclusion checks. Never sent anywhere. */
+export function currentExclusionPath(): string {
+  if (typeof window === 'undefined') return '/';
+  return `${window.location.pathname}${window.location.search || ''}`;
 }
 
 export function isCanonicalAnalyticsHost(hostname: string | null | undefined): boolean {

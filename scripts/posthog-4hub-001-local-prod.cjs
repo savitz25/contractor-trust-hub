@@ -27,7 +27,11 @@ const SECRET = 'MARKQ_private_question';
 const EMAIL = 'pat.example@example.com';
 const MARKERS = [SECRET, EMAIL, 'pat.example%40', 'MARK_fragment', 'MARK_term', 'MARK_gclid', 'utm_term', 'gclid'];
 const QUERY = `?utm_source=news&utm_medium=email&utm_campaign=jan&utm_term=MARK_term&gclid=MARK_gclid&q=${SECRET}&email=${encodeURIComponent(EMAIL)}#MARK_fragment`;
-const EXTRA = (process.env.LOCAL_PROD_PAGES || '').split(',').map((p) => p.trim()).filter(Boolean);
+const EXTRA = (process.env.LOCAL_PROD_PAGES || '')
+  .split(',')
+  .map((p) => p.trim())
+  .filter(Boolean)
+  .map((p) => (p.startsWith('/') ? p : `/${p}`));
 
 function decodeBody(buffer) {
   if (!buffer || buffer.length === 0) return null;

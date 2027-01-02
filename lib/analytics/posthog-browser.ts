@@ -3,13 +3,14 @@
 import type { CaptureResult, PostHog } from 'posthog-js';
 import {
   analyticsEnvironment,
+  currentExclusionPath,
   isPosthogExcludedPath,
   posthogHonorsPrivacySignals,
   posthogHost,
   posthogProjectToken,
   shouldEnablePosthog,
 } from './environment';
-import { ANALYTICS_HUB, ANALYTICS_SESSION_REPLAY } from './hub-config';
+import { ANALYTICS_AUTOCAPTURE_ELEMENT_ALLOWLIST, ANALYTICS_HUB, ANALYTICS_SESSION_REPLAY } from './hub-config';
 import { createPosthogClientGate } from './posthog-gate';
 import {
   installAnalyticsTransportGuard,
@@ -49,7 +50,7 @@ export const POSTHOG_INIT_CONFIG = {
   autocapture: {
     capture_copied_text: false,
     capture_value_css_selector_allowlist: [],
-    element_allowlist: ['a', 'button'],
+    ...(ANALYTICS_AUTOCAPTURE_ELEMENT_ALLOWLIST ? { element_allowlist: ANALYTICS_AUTOCAPTURE_ELEMENT_ALLOWLIST } : {}),
   },
   disable_session_recording: !ANALYTICS_SESSION_REPLAY,
   session_recording: {
@@ -85,7 +86,8 @@ export function posthogBeforeSend(event: CaptureResult | null): CaptureResult | 
   try {
     if (!event) return null;
     if (!shouldEnablePosthog()) return null;
-    if (typeof window !== 'undefined' && isPosthogExcludedPath(window.location.pathname)) return null;
+    if (typeof window !== 'undefined' && isPosthogExcludedPath(currentExclusionPath())) return null;
+    // Replay is off for this hub: drop any replay payload outright.
     if (!ANALYTICS_SESSION_REPLAY && isReplayEvent(event.event)) return null;
     const kept = suppressExceptionCapture(event);
     if (!kept) return null;
@@ -108,16 +110,18 @@ async function loadPosthog(): Promise<PostHog | null> {
     ...POSTHOG_INIT_CONFIG,
     custom_campaign_params: [...POSTHOG_INIT_CONFIG.custom_campaign_params],
     autocapture: {
-      ...POSTHOG_INIT_CONFIG.autocapture,
+      capture_copied_text: false,
       capture_value_css_selector_allowlist: [],
-      element_allowlist: [...POSTHOG_INIT_CONFIG.autocapture.element_allowlist],
+      ...(ANALYTICS_AUTOCAPTURE_ELEMENT_ALLOWLIST
+        ? { element_allowlist: [...ANALYTICS_AUTOCAPTURE_ELEMENT_ALLOWLIST] as Array<'a' | 'button' | 'form' | 'input' | 'select' | 'textarea' | 'label'> }
+        : {}),
     },
     api_host: host,
     respect_dnt: posthogHonorsPrivacySignals(),
     before_send: posthogBeforeSend,
     loaded: (instance) => {
       registerHubTags(instance);
-      if (!ANALYTICS_SESSION_REPLAY || isPosthogExcludedPath(window.location.pathname)) {
+      if (!ANALYTICS_SESSION_REPLAY || isPosthogExcludedPath(currentExclusionPath())) {
         instance.stopSessionRecording();
       }
     },
@@ -141,7 +145,7 @@ export async function getPosthogBrowser(): Promise<PostHog | null> {
   try {
     if (typeof window === 'undefined') return null;
     if (!shouldEnablePosthog()) return null;
-    if (isPosthogExcludedPath(window.location.pathname)) return null;
+    if (isPosthogExcludedPath(currentExclusionPath())) return null;
     return await gate.get();
   } catch {
     return null;
