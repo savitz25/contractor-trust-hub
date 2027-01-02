@@ -60,6 +60,10 @@ function eventsIn(body) {
   return [body.batch, body.events, body.data].filter(Array.isArray).flatMap(eventsIn);
 }
 
+// A human visitor baseline: Playwright's headless shell reports navigator.webdriver = true even with
+// --disable-blink-features=AutomationControlled, which the gate (correctly) treats as automated.
+const HUMAN_BASELINE = "Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true })";
+
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok: Boolean(ok) });
@@ -103,6 +107,7 @@ async function newContext(browser, init = []) {
     blocked.add(url.origin);
     return route.abort();
   });
+  await ctx.addInitScript({ content: HUMAN_BASELINE });
   for (const script of init) await ctx.addInitScript({ content: script });
   return { ctx, requests, blocked };
 }

@@ -133,6 +133,7 @@ async function openPage(browser, { defines = ENABLED, host = HOST, pathname = '/
   ctx.__script = script;
   ctx.__host = host;
   const page = await ctx.newPage();
+  await page.addInitScript({ content: HUMAN_BASELINE });
   for (const fn of init) await page.addInitScript(fn);
   await page.goto(`https://${host}${pathname}${PAGE_QUERY}`);
   await page.waitForFunction(() => Boolean(window.qa));
@@ -157,6 +158,10 @@ async function storageState(page) {
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A human visitor baseline: Playwright's headless shell reports navigator.webdriver = true even with
+// --disable-blink-features=AutomationControlled, which the gate (correctly) treats as automated.
+const HUMAN_BASELINE = "Object.defineProperty(Navigator.prototype, 'webdriver', { get: () => false, configurable: true })";
+
 const results = [];
 function check(name, ok, detail) {
   results.push({ name, ok: Boolean(ok), detail });
