@@ -218,8 +218,21 @@ function assertCollected(label, requests) {
     check(`${label}: ${required} sent and stamped`, names.includes(required), { names });
   }
   const identifies = events.filter((e) => e.event === '$identify');
-  const emailIdentify = identifies.filter((e) => JSON.stringify(e).includes('@'));
-  check(`${label}: $identify with an email is dropped`, emailIdentify.length === 0, { emailIdentify: emailIdentify.length });
+  // Email-shaped values only: a POSIX locale such as "en-US@posix" in $browser_language is not an email.
+  const EMAIL_SHAPE = /[^\s@"]+@[^\s@"]+\.[a-z]{2,}/i;
+  const atPaths = [];
+  const walk = (value, at) => {
+    if (typeof value === 'string') {
+      if (EMAIL_SHAPE.test(value)) atPaths.push(`${at}=${value.slice(0, 120)}`);
+    } else if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        if (EMAIL_SHAPE.test(k)) atPaths.push(`key:${at}.${k}`);
+        walk(v, `${at}.${k}`);
+      }
+    }
+  };
+  identifies.forEach((e, i) => walk(e, `identify[${i}]`));
+  check(`${label}: $identify with an email is dropped`, atPaths.length === 0 && !JSON.stringify(identifies).includes(EMAIL) && !/%40/i.test(JSON.stringify(identifies)), { atPaths });
   if (IDENTIFY) {
     const good = identifies.filter((e) => e.properties?.distinct_id === UUID);
     check(`${label}: $identify carries only the account UUID and hub`, good.length > 0 && good.every((e) => {
