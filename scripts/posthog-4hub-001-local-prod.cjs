@@ -33,6 +33,12 @@ const EXTRA = (process.env.LOCAL_PROD_PAGES || '')
   .map((p) => p.trim())
   .filter(Boolean)
   .map((p) => (p.startsWith('/') ? p : `/${p}`));
+// Pages that must never be collected (path, optionally with a filter query).
+const EXCLUDED = (process.env.LOCAL_PROD_EXCLUDED_PAGES || '')
+  .split(',')
+  .map((p) => p.trim())
+  .filter(Boolean)
+  .map((p) => (p.startsWith('/') ? p : `/${p}`));
 
 function decodeBody(buffer) {
   if (!buffer || buffer.length === 0) return null;
@@ -158,6 +164,27 @@ async function visitPublicPages(page) {
       check('privacy page: Privacy choices control rendered', Boolean(control), {});
       const footerLink = await page.$('a[href="/privacy#privacy-choices"]');
       check('footer: Privacy choices link on every page', Boolean(footerLink), {});
+
+      // 1b. Excluded pages (care-needs tools, condition filters, etc.) send nothing about themselves.
+      for (const excluded of EXCLUDED) {
+        const bare = excluded.split('?')[0];
+        const start = requests.length;
+        await page.goto(`https://${HOST}${excluded}`, { waitUntil: 'load' });
+        await wait(3000);
+        // Leave again so a pageleave for the excluded page would be flushed if one were created.
+        await page.goto(`https://${HOST}/privacy`, { waitUntil: 'load' });
+        await wait(3000);
+        const later = requests.slice(start).flatMap((r) => eventsIn(r.body));
+        const leaked = later.filter((e) => {
+          const props = e.properties || {};
+          return [props.$current_url, props.$pathname].some(
+            (v) => typeof v === 'string' && (v === bare || v.endsWith(bare) || v.includes(`${bare}?`)),
+          );
+        });
+        check(`excluded page ${excluded}: no event about it`, leaked.length === 0, {
+          leaked: leaked.map((e) => `${e.event} ${e.properties?.$current_url}`),
+        });
+      }
 
       // 2. Opt out: collection stops immediately, storage is cleared, and the choice is remembered.
       await page.click('text=Opt out of analytics');
