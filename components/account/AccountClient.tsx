@@ -7,6 +7,7 @@ import type { AlertPreferences, DurableWorkspace } from "@/lib/passport/types";
 import { DEFAULT_ALERT_PREFS } from "@/lib/passport/types";
 import { loadLocalWorkspace, saveLocalWorkspace } from "@/lib/passport/local-workspace";
 import { MY_TRUSTHUB_ACCOUNT_HREF, ONE_ACCOUNT_PRESENTATION } from "@/lib/my-trusthub/one-account";
+import { resetTrustHubUser } from "@/lib/analytics/trusthub";
 
 export function AccountClient() {
   const sp = useSearchParams();
@@ -163,6 +164,7 @@ export function AccountClient() {
 
   const logout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
+    resetTrustHubUser();
     setUserEmail(null);
     setMessage("Signed out. Device-local data remains on this browser.");
   };

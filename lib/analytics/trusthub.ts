@@ -1,8 +1,8 @@
 "use client";
 
-import { analyticsEnvironment, shouldEnablePosthog } from "./environment";
+import { analyticsEnvironment, isPosthogExcludedPath, shouldEnablePosthog } from "./environment";
 import { CONTRACTOR_HUB, TRUSTHUB_EVENTS, type TrustHubEventName, type TrustHubEventProperties } from "./events";
-import { getPosthogBrowser } from "./posthog-browser";
+import { getPosthogBrowser, resetPosthogIdentity } from "./posthog-browser";
 import { safeSlug, sanitizeAnalyticsUrl, stateCode, stripForbiddenProperties } from "./privacy";
 
 export type TrustHubCaptureOptions = {
@@ -17,6 +17,7 @@ export function captureTrustEvent(
 ): void {
   try {
     if (!shouldEnablePosthog()) return;
+    if (typeof window !== "undefined" && isPosthogExcludedPath(window.location.pathname)) return;
     const payload = stripForbiddenProperties({
       hub: CONTRACTOR_HUB,
       environment: analyticsEnvironment(),
@@ -41,6 +42,7 @@ let lastPageviewPath = "";
 
 export function captureSanitizedPageview(pathname: string, href?: string): void {
   try {
+    if (isPosthogExcludedPath(pathname)) return;
     const path = sanitizeAnalyticsUrl(pathname.startsWith("/") ? pathname : `/${pathname}`)?.replace(/^https:\/\/www\.contractortrusthub\.com/, "") || pathname.split("?")[0] || "/";
     const bare = path.split("?")[0] || "/";
     if (lastPageviewPath === bare) return;
@@ -134,4 +136,13 @@ export function captureClaimStarted(state?: string | null): void {
     { surface: "claim", state: stateCode(state), success: true },
     { sendBeforeUnload: true },
   );
+}
+
+/** Sign-out: reset the anonymous PostHog identity and re-register the hub tags. */
+export function resetTrustHubUser(): void {
+  try {
+    resetPosthogIdentity();
+  } catch {
+    // ignore
+  }
 }

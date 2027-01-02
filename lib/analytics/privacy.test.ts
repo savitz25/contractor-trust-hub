@@ -8,7 +8,8 @@ import {
   stripElementsChainText,
   suppressExceptionCapture,
 } from "./privacy.ts";
-import { analyticsBrowserOptOut, shouldEnablePosthog } from "./environment.ts";
+import { analyticsBrowserOptOut, posthogDisabledReason, shouldEnablePosthog } from "./environment.ts";
+import { POSTHOG_INIT_CONFIG } from "./posthog-browser.ts";
 import { readFileSync } from "node:fs";
 
 const PAGE =
@@ -16,10 +17,8 @@ const PAGE =
 
 test("URL sanitizer strips q and other free-text query params", () => {
   const cleaned = sanitizeAnalyticsUrl(PAGE);
-  assert.equal(
-    cleaned,
-    "https://www.contractortrusthub.com/search?page=2&state=fl&trade=roofing",
-  );
+  // POSTHOG-4HUB-001: every parameter except utm_source/medium/campaign is removed.
+  assert.equal(cleaned, "https://www.contractortrusthub.com/search");
   assert.doesNotMatch(cleaned || "", /roofers|secret|question|broward/i);
 });
 
@@ -30,11 +29,11 @@ test("URL sanitizer strips q from referrer and session entry URLs and keeps the 
   );
   assert.equal(
     sanitizeAnalyticsUrl("https://www.contractortrusthub.com/ask?q=my+license+question&trade=roofing#fragment"),
-    "https://www.contractortrusthub.com/ask?trade=roofing",
+    "https://www.contractortrusthub.com/ask",
   );
   assert.equal(
     sanitizeAnalyticsUrl("https://user:secret@www.contractortrusthub.com/verify?q=acme&state=tx"),
-    "https://www.contractortrusthub.com/verify?state=tx",
+    "https://www.contractortrusthub.com/verify",
   );
 });
 
@@ -57,16 +56,11 @@ test("before_send sanitizes $current_url, $session_entry_url, $referrer and $pat
   assert.ok(event);
   assert.equal(event.properties?.token, "phc_test_token");
   assert.equal(event.properties?.distinct_id, "anonymous-device");
-  assert.equal(
-    event.properties?.$current_url,
-    "https://www.contractortrusthub.com/search?page=2&state=fl&trade=roofing",
-  );
-  assert.equal(
-    event.properties?.$session_entry_url,
-    "https://www.contractortrusthub.com/verify?state=nj",
-  );
-  assert.equal(event.properties?.$referrer, "https://www.google.com/search?hl=en");
-  assert.equal(event.properties?.$pathname, "/ask?page=3");
+  assert.equal(event.properties?.$current_url, "https://www.contractortrusthub.com/search");
+  assert.equal(event.properties?.$session_entry_url, "https://www.contractortrusthub.com/verify");
+  assert.equal(event.properties?.$referrer, "https://www.google.com/search");
+  assert.equal(event.properties?.$pathname, "/ask");
+  assert.equal(event.properties?.hub, "contractor");
   assert.equal(event.properties?.$title, "Contractor Trust Hub");
   assert.equal(event.properties?.query, undefined);
   const serialized = JSON.stringify(event);
@@ -144,7 +138,7 @@ test("session replay payloads are recognized so before_send drops them", () => {
 
 test("browser client disables session replay and autocapture element text", () => {
   const source = readFileSync(new URL("./posthog-browser.ts", import.meta.url), "utf8");
-  assert.match(source, /disable_session_recording:\s*true/);
+  assert.equal(POSTHOG_INIT_CONFIG.disable_session_recording, true);
   assert.match(source, /mask_all_text:\s*true/);
   assert.match(source, /maskAllInputs:\s*true/);
   assert.match(source, /isReplayEvent\(event\.event\)\) return null/);
@@ -175,7 +169,8 @@ test("no $exception events are sent", () => {
   assert.match(source, /respect_dnt:\s*true/);
   assert.match(source, /capture_copied_text:\s*false/);
   assert.match(source, /capture_value_css_selector_allowlist:\s*\[\]/);
-  assert.match(source, /disable_session_recording:\s*true/);
+  assert.equal(POSTHOG_INIT_CONFIG.disable_session_recording, true);
+  assert.equal(POSTHOG_INIT_CONFIG.capture_exceptions, false);
 });
 
 test("Do Not Track or blocked cookies opt out of analytics", () => {
@@ -226,6 +221,8 @@ test("identify, pageview, and custom event payloads drop email, search, and auth
     },
     $set: { email, password: "hunter2-secret", search: secret },
   });
+  // POSTHOG-4HUB-001: Contractor is anonymous-only and an email identifier drops the event.
+  assert.equal(identify, null);
   const identifyJson = JSON.stringify(identify);
   assert.equal(identifyJson.includes(email), false);
   assert.equal(identifyJson.includes(secret), false);
@@ -233,10 +230,7 @@ test("identify, pageview, and custom event payloads drop email, search, and auth
   assert.equal(identifyJson.includes("auth-secret-value"), false);
   assert.equal(identifyJson.includes("998877"), false);
   assert.equal(identifyJson.includes("203.0.113.10"), false);
-  assert.equal(identify?.properties?.$geoip_disable, true);
   assert.equal(identify?.properties?.$ip, undefined);
-  assert.match(String(identify?.properties?.$current_url), /state=FL/);
-  assert.equal(String(identify?.properties?.$current_url).includes("q="), false);
 
   const pageview = sanitizeCaptureResult(
     suppressExceptionCapture({
@@ -267,7 +261,9 @@ test("identify, pageview, and custom event payloads drop email, search, and auth
   });
   assert.equal(custom?.properties?.surface, "ask_form");
   assert.equal(custom?.properties?.success, true);
-  assert.equal(custom?.properties?.stateCode, "FL");
+  // stateCode is not on the custom-property allowlist, so it is dropped.
+  assert.equal(custom?.properties?.stateCode, undefined);
+  assert.equal(custom?.properties?.hub, "contractor");
   const customJson = JSON.stringify(custom);
   assert.equal(customJson.includes(secret), false);
   assert.equal(customJson.includes(email), false);
@@ -291,7 +287,11 @@ test("a project key alone does not enable product analytics", () => {
     delete process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION;
     assert.equal(shouldEnablePosthog(), false);
     process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION = "enabled";
-    assert.equal(shouldEnablePosthog(), true);
+    // With the latch on, a key alone still needs a host and the canonical www host.
+    assert.equal(posthogDisabledReason(), "missing_host");
+    process.env.NEXT_PUBLIC_POSTHOG_HOST = "https://us.i.posthog.com";
+    assert.equal(posthogDisabledReason(), "not_canonical_host");
+    assert.equal(shouldEnablePosthog(), false);
     process.env.NEXT_PUBLIC_POSTHOG_ACTIVATION = " true ";
     assert.equal(shouldEnablePosthog(), false);
     for (const activation of [" enabled", "enabled ", "\tenabled\n", "ENABLED", "Enabled", "1"]) {
@@ -331,7 +331,7 @@ test("sdk privacy 002 strips auth properties, adversarial urls, and private attr
     assert.equal(decodeURIComponent(output).includes("123456"), false, input);
     assert.equal(output.includes("%E0%A4%A"), false, input);
   }
-  assert.match(sanitizeAnalyticsUrl("https://qa.invalid/auth/callback?code=ab&state=FL") || "", /state=FL/);
+  assert.equal(sanitizeAnalyticsUrl("https://qa.invalid/auth/callback?code=ab&state=FL"), "https://qa.invalid/auth/callback");
 
   const event = sanitizeCaptureResult({
     event: "$autocapture",
@@ -363,7 +363,7 @@ test("sdk privacy 003 strips encoded urls and nested flag fields", () => {
     const output = sanitizeAnalyticsUrl(input) || "";
     assert.equal(/eldercare-sensitive-query|AuthZ9x7|PwdZ9x7/.test(output), false, input);
   }
-  assert.match(sanitizeAnalyticsUrl("https://qa.invalid/auth/callback?code=ab&state=FL") || "", /state=FL/);
+  assert.equal(sanitizeAnalyticsUrl("https://qa.invalid/auth/callback?code=ab&state=FL"), "https://qa.invalid/auth/callback");
   const body = sanitizeAnalyticsRequestBody(
     JSON.stringify({
       token: "phc_test",

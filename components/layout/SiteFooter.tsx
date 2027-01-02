@@ -95,6 +95,10 @@ export function SiteFooter() {
                   Privacy
                 </Link>
                 {" · "}
+                <Link href="/privacy#privacy-choices" className="hover:underline" data-privacy-choices-link="">
+                  Privacy choices
+                </Link>
+                {" · "}
                 <Link href="/disclaimer" className="hover:underline">
                   Disclaimer
                 </Link>
