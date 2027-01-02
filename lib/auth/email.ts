@@ -1,18 +1,17 @@
 /**
  * Transactional email helper.
- * If RESEND_API_KEY is set, send via Resend. Otherwise log and return preview URL for UI.
+ * If RESEND_API_KEY is set, send via Resend. Otherwise do not send.
  */
 
 export async function sendMagicLinkEmail(opts: {
   to: string;
   magicUrl: string;
-}): Promise<{ sent: boolean; preview?: string }> {
+}): Promise<{ sent: boolean }> {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.AUTH_FROM_EMAIL || "Contractor Trust Hub <onboarding@resend.dev>";
 
   if (!key) {
-    console.info("[auth] Magic link (email not configured):", opts.magicUrl);
-    return { sent: false, preview: opts.magicUrl };
+    return { sent: false };
   }
 
   try {
@@ -38,12 +37,12 @@ export async function sendMagicLinkEmail(opts: {
     if (!res.ok) {
       const body = await res.text();
       console.error("[auth] Resend failed", res.status, body);
-      return { sent: false, preview: opts.magicUrl };
+      return { sent: false };
     }
     return { sent: true };
   } catch (e) {
     console.error("[auth] email error", e);
-    return { sent: false, preview: opts.magicUrl };
+    return { sent: false };
   }
 }
 

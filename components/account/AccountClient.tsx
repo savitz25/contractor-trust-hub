@@ -14,7 +14,6 @@ export function AccountClient() {
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<AlertPreferences>({ ...DEFAULT_ALERT_PREFS });
   const [localSummary, setLocalSummary] = useState("");
 
@@ -54,7 +53,6 @@ export function AccountClient() {
   const requestLink = async () => {
     setBusy(true);
     setMessage(null);
-    setPreviewUrl(null);
     try {
       const res = await fetch("/api/auth/request-link", {
         method: "POST",
@@ -64,12 +62,10 @@ export function AccountClient() {
       const json = (await res.json()) as {
         error?: string;
         message?: string;
-        previewUrl?: string;
         sent?: boolean;
       };
       if (!res.ok) throw new Error(json.error || "Request failed");
       setMessage(json.message || "Check your email.");
-      if (json.previewUrl) setPreviewUrl(json.previewUrl);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Request failed");
     } finally {
@@ -256,14 +252,6 @@ export function AccountClient() {
         {message ? (
           <p className="mt-4 text-sm text-[var(--text)]" role="status">
             {message}
-          </p>
-        ) : null}
-        {previewUrl ? (
-          <p className="mt-2 break-all text-xs text-[var(--muted)]">
-            Dev/preview link:{" "}
-            <a href={previewUrl} className="font-semibold text-[var(--navy)]">
-              {previewUrl}
-            </a>
           </p>
         ) : null}
 

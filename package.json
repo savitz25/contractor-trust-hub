@@ -67,7 +67,7 @@
     "test:wv-con-001": "npx --yes tsx --test scripts/test_wv_con_001.ts",
     "typecheck": "tsc --noEmit",
     "test:posthog-privacy": "tsx --test lib/analytics/privacy.test.ts",
-    "test:my-contractor": "NODE_OPTIONS='--require ./scripts/stub-server-only.cjs' tsx --test lib/my-contractor/*.test.ts lib/my-contractor/linking/*.test.ts lib/supabase/*.test.ts lib/projects/*.test.ts lib/search/*.test.ts",
+    "test:my-contractor": "NODE_OPTIONS='--require ./scripts/stub-server-only.cjs' tsx --test lib/my-contractor/*.test.ts lib/my-contractor/linking/*.test.ts lib/supabase/*.test.ts lib/projects/*.test.ts lib/search/*.test.ts lib/auth/request-link.test.ts",
     "test:fl-seo-server-render-001": "npx --yes tsx --test scripts/test_fl_seo_server_render_001.ts",
     "test:fl-dir-perf-001": "npx --yes tsx --tsconfig scripts/tsconfig.fl-county-code.json --test scripts/test_fl_dir_perf_001.ts",
     "test:fl-dir-perf-002": "npx --yes tsx --tsconfig scripts/tsconfig.fl-county-code.json --test scripts/test_fl_dir_perf_002.ts",
